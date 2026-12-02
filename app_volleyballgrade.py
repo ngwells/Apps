@@ -837,17 +837,18 @@ def process_audio():
 
 @app.route("/upload-manager")
 def upload_manager():
-    if "user_id" not in session: 
+    if "user_id" not in session:
         return redirect(url_for("login"))
+    active_mode = session.get("active_mode", "TryOut Mode")
     raw_session = cache.get('cached_raw') or []
     processed_session = cache.get('cached_processed') or []
     uploaded_session = cache.get('cached_uploaded') or []
     was_overridden = cache.get('processed_was_overridden') or False
-    
+
     raw_data_table = pd.DataFrame(raw_session).to_html(classes='table', index=False) if raw_session else None
     processed_data_table = pd.DataFrame(processed_session).to_html(classes='table', index=False) if processed_session else None
     uploaded_data_table = pd.DataFrame(uploaded_session).to_html(classes='table', index=False) if uploaded_session else None
-    
+
     return render_template_string(
         UPLOAD_PAGE_HTML,
         active_mode=active_mode,
@@ -892,15 +893,16 @@ def override_processed_data():
 
 @app.route("/create-lineup")
 def create_lineup():
-    if "user_id" not in session: 
+    if "user_id" not in session:
         return redirect(url_for("login"))
+    active_mode = session.get("active_mode", "TryOut Mode")
     raw_session = cache.get('cached_raw') or []
     processed_session = cache.get('cached_processed') or []
     uploaded_session = cache.get('cached_uploaded') or []
     selected_sport = cache.get('selected_sport') or ''
     selected_format = cache.get('selected_format') or ''
     blueprint_table = cache.get('cached_blueprint')
-    
+
     return render_template_string(
         LINEUP_PAGE_HTML,
         raw_count=len(raw_session),
@@ -911,7 +913,6 @@ def create_lineup():
         active_mode=active_mode,
         blueprint_table=blueprint_table
     )
-
 VALID_SPORT_FORMATS = {
     'soccer': {'7v7', '9v9', '11v11'},
     'basketball': {'5v5', '3v3'},
@@ -1214,24 +1215,26 @@ Output ONLY a valid JSON array. Do not use crazy and weird punctuation like @ an
 
 @app.route("/analytics")
 def analytics():
-    if "user_id" not in session: return redirect(url_for("login"))
+    if "user_id" not in session:
+        return redirect(url_for("login"))
+    active_mode = session.get("active_mode", "TryOut Mode")
     raw_session = cache.get('cached_raw') or []
     processed_session = cache.get('cached_processed') or []
     uploaded_session = cache.get('cached_uploaded') or []
     blueprint_table = cache.get('cached_blueprint')
     was_overridden = cache.get('processed_was_overridden') or False
-    
+
     raw_table = pd.DataFrame(raw_session).to_html(classes='table', index=False) if raw_session else None
     processed_table = pd.DataFrame(processed_session).to_html(classes='table', index=False) if processed_session else None
     uploaded_table = pd.DataFrame(uploaded_session).to_html(classes='table', index=False) if uploaded_session else None
     similarity_results_table = cache.get('similarity_results_html')
     position_rankings_json = cache.get('position_rankings_json')
-    
+
     barchart_data = cache.get('barchart_data')
     wordcloud_data = cache.get('wordcloud_data')
     barchart_data_json = json.dumps(barchart_data) if barchart_data else None
     sankey_json = cache.get('sankey_json')
-    
+
     return render_template_string(
         ANALYTICS_PAGE_HTML,
         raw_table=raw_table,
