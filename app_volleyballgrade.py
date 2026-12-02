@@ -1691,11 +1691,11 @@ LANDING_PAGE_HTML = """<!DOCTYPE html>
             padding: 16px;
         }
         .container {
-            max-width: 1100px;
+            max-width: 1180px;
             margin: 24px auto;
         }
         .header {
-            margin-bottom: 28px;
+            margin-bottom: 24px;
         }
         .header h1 {
             margin: 0 0 8px 0;
@@ -1708,11 +1708,32 @@ LANDING_PAGE_HTML = """<!DOCTYPE html>
             color: var(--text-muted);
             font-size: 0.98rem;
         }
+        .folder-toolbar {
+            background: var(--card-bg);
+            border: 1px solid var(--border-color);
+            border-radius: 12px;
+            padding: 14px 18px;
+            margin-bottom: 24px;
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+        }
+        .dir-status {
+            font-size: 0.86rem;
+            color: var(--text-muted);
+        }
+        .dir-controls {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+        }
         .mode-grid {
             display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+            grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
             gap: 20px;
-            margin-bottom: 36px;
+            align-items: start;
         }
         .mode-card {
             background: var(--card-bg);
@@ -1721,8 +1742,7 @@ LANDING_PAGE_HTML = """<!DOCTYPE html>
             padding: 22px;
             display: flex;
             flex-direction: column;
-            justify-content: space-between;
-            gap: 18px;
+            gap: 16px;
         }
         .mode-badge {
             display: inline-block;
@@ -1735,7 +1755,7 @@ LANDING_PAGE_HTML = """<!DOCTYPE html>
             border: 1px solid rgba(96, 165, 250, 0.35);
             padding: 4px 10px;
             border-radius: 999px;
-            margin-bottom: 12px;
+            margin-bottom: 10px;
         }
         .mode-card h2 {
             margin: 0 0 8px 0;
@@ -1744,13 +1764,13 @@ LANDING_PAGE_HTML = """<!DOCTYPE html>
         .mode-card p {
             margin: 0;
             color: var(--text-muted);
-            font-size: 0.9rem;
+            font-size: 0.88rem;
             line-height: 1.5;
         }
         .mode-actions {
             display: flex;
             flex-direction: column;
-            gap: 10px;
+            gap: 8px;
         }
         .btn-primary {
             display: block;
@@ -1766,9 +1786,29 @@ LANDING_PAGE_HTML = """<!DOCTYPE html>
             cursor: pointer;
         }
         .btn-primary:hover { background: var(--primary-hover); }
+        .btn-secondary {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 6px;
+            text-align: center;
+            background: #1e293b;
+            color: #e2e8f0;
+            font-weight: 600;
+            font-size: 0.85rem;
+            padding: 8px 12px;
+            border-radius: 8px;
+            border: 1px solid #334155;
+            cursor: pointer;
+            text-decoration: none;
+        }
+        .btn-secondary:hover {
+            background: #273549;
+            border-color: #475569;
+        }
         .modes-topbar {
             width: 100%;
-            max-width: 1100px;
+            max-width: 1180px;
             margin: 0 auto 14px auto;
             display: flex;
             justify-content: flex-end;
@@ -1793,42 +1833,54 @@ LANDING_PAGE_HTML = """<!DOCTYPE html>
             border-color: #475569;
         }
 
-        /* --- Saved Local Sessions List (Video Annotator Style) --- */
-        .saved-sessions-section {
-            margin-top: 12px;
+        /* --- Independent Per-Mode Session Lists --- */
+        .mode-sessions-box {
+            border-top: 1px solid var(--border-color);
+            padding-top: 14px;
         }
-        .saved-sessions-title {
-            font-size: 1.15rem;
+        .mode-sessions-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            margin-bottom: 10px;
+        }
+        .mode-sessions-title {
+            font-size: 0.95rem;
             font-weight: 700;
-            margin: 0 0 14px 0;
+            margin: 0;
             color: var(--text-main);
         }
         .session-list {
             display: flex;
             flex-direction: column;
-            gap: 10px;
+            gap: 8px;
         }
         .session-row {
-            background: var(--card-bg);
+            background: #0b1120;
             border: 1px solid var(--border-color);
-            border-radius: 10px;
-            padding: 14px 18px;
+            border-radius: 8px;
+            padding: 10px 12px;
             display: flex;
-            align-items: center;
-            justify-content: space-between;
-            gap: 12px;
-            transition: border-color 0.15s ease, background 0.15s ease;
+            flex-direction: column;
+            gap: 8px;
+            transition: border-color 0.15s ease;
         }
         .session-row:hover {
             border-color: rgba(96, 165, 250, 0.45);
-            background: #162033;
         }
         .session-name {
             font-weight: 600;
-            font-size: 0.95rem;
+            font-size: 0.85rem;
             color: #60a5fa;
             text-decoration: none;
             word-break: break-all;
+            cursor: pointer;
+            background: none;
+            border: none;
+            padding: 0;
+            text-align: left;
+            font-family: inherit;
         }
         .session-name:hover {
             text-decoration: underline;
@@ -1836,36 +1888,41 @@ LANDING_PAGE_HTML = """<!DOCTYPE html>
         .session-meta {
             display: flex;
             align-items: center;
-            gap: 14px;
-            flex-shrink: 0;
+            justify-content: space-between;
+            gap: 8px;
         }
         .session-pill {
-            font-size: 0.78rem;
+            font-size: 0.74rem;
             font-weight: 500;
             color: #cbd5e1;
             background: #1e293b;
             border: 1px solid #334155;
-            padding: 4px 10px;
+            padding: 2px 8px;
             border-radius: 999px;
         }
         .session-open-link {
-            font-size: 0.9rem;
+            font-size: 0.82rem;
             font-weight: 600;
             color: #60a5fa;
             text-decoration: none;
             white-space: nowrap;
+            cursor: pointer;
+            background: none;
+            border: none;
+            padding: 0;
+            font-family: inherit;
         }
         .session-open-link:hover {
             color: #93c5fd;
         }
         .empty-sessions {
-            background: var(--card-bg);
+            background: #0b1120;
             border: 1px dashed var(--border-color);
-            border-radius: 10px;
-            padding: 20px;
+            border-radius: 8px;
+            padding: 12px;
             text-align: center;
             color: var(--text-muted);
-            font-size: 0.9rem;
+            font-size: 0.82rem;
         }
     </style>
 </head>
@@ -1876,66 +1933,343 @@ LANDING_PAGE_HTML = """<!DOCTYPE html>
 <div class="container">
     <div class="header">
         <h1>Eval<span>Bricks</span> Workspace Modes</h1>
-        <p>Start a new session in a mode below or reopen a previously saved session.</p>
+        <p>Each mode maintains its own independent sessions inside your local <strong>evalbricks</strong> directory.</p>
+    </div>
+
+    <div class="folder-toolbar">
+        <div id="evalbricksDirStatus" class="dir-status">
+            Connect your local <strong>evalbricks</strong> folder to list independent sessions for each mode.
+        </div>
+        <div class="dir-controls">
+            <button type="button" class="btn-secondary" onclick="selectEvalbricksFolder()">📁 Select / Create evalbricks Folder</button>
+            <button type="button" class="btn-secondary" onclick="triggerFallbackForMode('')">📄 Pick .json File</button>
+        </div>
     </div>
 
     <div class="mode-grid">
+        <!-- TryOut Mode Card + Independent Session List -->
         <div class="mode-card">
             <div>
                 <span class="mode-badge">Active Workspace</span>
                 <h2>TryOut Mode</h2>
-                <p>Full tryout evaluation workspace with all original landing/evaluation tools, logging, and data workflows intact.</p>
+                <p>Full tryout evaluation workspace with independent TryOut sessions.</p>
             </div>
             <div class="mode-actions">
                 <a href="/start-mode/tryout?new=1" class="btn-primary">+ Create New Session</a>
             </div>
+            <div class="mode-sessions-box">
+                <div class="mode-sessions-header">
+                    <h3 class="mode-sessions-title">TryOut Sessions</h3>
+                    <button type="button" class="btn-secondary" onclick="saveCurrentToModeFolder('TryOut Mode', 'tryout')">💾 Save to Mode</button>
+                </div>
+                <div id="sessions-tryout">
+                    <div class="empty-sessions">No TryOut sessions listed yet.</div>
+                </div>
+            </div>
         </div>
 
+        <!-- Practice Mode Card + Independent Session List -->
         <div class="mode-card">
             <div>
-                <span class="mode-badge">Placeholder</span>
+                <span class="mode-badge">Independent Mode</span>
                 <h2>Practice Mode</h2>
-                <p>Blank placeholder page ready for future Practice Mode workflows. Supports session creation and local session loading.</p>
+                <p>Practice evaluation workspace with its own independent Practice sessions.</p>
             </div>
             <div class="mode-actions">
                 <a href="/start-mode/practice?new=1" class="btn-primary">+ Create New Session</a>
             </div>
+            <div class="mode-sessions-box">
+                <div class="mode-sessions-header">
+                    <h3 class="mode-sessions-title">Practice Sessions</h3>
+                    <button type="button" class="btn-secondary" onclick="saveCurrentToModeFolder('Practice Mode', 'practice')">💾 Save to Mode</button>
+                </div>
+                <div id="sessions-practice">
+                    <div class="empty-sessions">No Practice sessions listed yet.</div>
+                </div>
+            </div>
         </div>
 
+        <!-- Post Game Mode Card + Independent Session List -->
         <div class="mode-card">
             <div>
-                <span class="mode-badge">Placeholder</span>
+                <span class="mode-badge">Independent Mode</span>
                 <h2>Post Game Mode</h2>
-                <p>Blank placeholder page ready for future Post Game Mode workflows. Supports session creation and local session loading.</p>
+                <p>Post-game evaluation workspace with its own independent Post Game sessions.</p>
             </div>
             <div class="mode-actions">
                 <a href="/start-mode/postgame?new=1" class="btn-primary">+ Create New Session</a>
             </div>
+            <div class="mode-sessions-box">
+                <div class="mode-sessions-header">
+                    <h3 class="mode-sessions-title">Post Game Sessions</h3>
+                    <button type="button" class="btn-secondary" onclick="saveCurrentToModeFolder('Post Game Mode', 'postgame')">💾 Save to Mode</button>
+                </div>
+                <div id="sessions-postgame">
+                    <div class="empty-sessions">No Post Game sessions listed yet.</div>
+                </div>
+            </div>
         </div>
     </div>
-
-    <div class="saved-sessions-section">
-        <h2 class="saved-sessions-title">Saved Local Sessions</h2>
-        {% if saved_sessions %}
-            <div class="session-list">
-                {% for s in saved_sessions %}
-                <div class="session-row">
-                    <a href="/open-session/{{ s.filename }}" class="session-name">{{ s.name }}</a>
-                    <div class="session-meta">
-                        <span class="session-pill">{{ s.mode }}</span>
-                        <span class="session-pill">{{ s.record_count }} records</span>
-                        <a href="/open-session/{{ s.filename }}" class="session-open-link">Open Session &rarr;</a>
-                    </div>
-                </div>
-                {% endfor %}
-            </div>
-        {% else %}
-            <div class="empty-sessions">
-                No saved local sessions yet. Start a new session above and save it to see it listed here.
-            </div>
-        {% endif %}
-    </div>
 </div>
+
+<input type="file" id="fallbackSessionFile" accept=".json" style="display: none;" onchange="uploadFallbackSessionFile(event)">
+
+<script>
+    const DB_NAME = 'EvalBricksLocalDirDB';
+    const STORE_NAME = 'handles';
+    const DIR_KEY = 'evalbricksDirHandle';
+    let evalbricksDirHandle = null;
+    let pendingFallbackMode = '';
+
+    // Separate independent session stores per mode
+    const sessionsByMode = {
+        tryout: [],
+        practice: [],
+        postgame: []
+    };
+
+    function normalizeModeSlug(modeStr) {
+        const clean = String(modeStr || '').toLowerCase().replace(/[^a-z]/g, '');
+        if (clean.includes('practice')) return 'practice';
+        if (clean.includes('postgame')) return 'postgame';
+        return 'tryout';
+    }
+
+    function openDirDB() {
+        return new Promise((resolve, reject) => {
+            const req = indexedDB.open(DB_NAME, 1);
+            req.onupgradeneeded = () => req.result.createObjectStore(STORE_NAME);
+            req.onsuccess = () => resolve(req.result);
+            req.onerror = () => reject(req.error);
+        });
+    }
+
+    async function persistDirHandle(handle) {
+        const db = await openDirDB();
+        const tx = db.transaction(STORE_NAME, 'readwrite');
+        tx.objectStore(STORE_NAME).put(handle, DIR_KEY);
+        return new Promise((resolve, reject) => {
+            tx.oncomplete = () => resolve();
+            tx.onerror = () => reject(tx.error);
+        });
+    }
+
+    async function getPersistedDirHandle() {
+        const db = await openDirDB();
+        const tx = db.transaction(STORE_NAME, 'readonly');
+        const req = tx.objectStore(STORE_NAME).get(DIR_KEY);
+        return new Promise((resolve, reject) => {
+            req.onsuccess = () => resolve(req.result || null);
+            req.onerror = () => reject(req.error);
+        });
+    }
+
+    async function ensureReadWritePermission(handle) {
+        if (!handle || !handle.queryPermission) return false;
+        let perm = await handle.queryPermission({ mode: 'readwrite' });
+        if (perm === 'granted') return true;
+        perm = await handle.requestPermission({ mode: 'readwrite' });
+        return perm === 'granted';
+    }
+
+    async function selectEvalbricksFolder() {
+        if (!window.showDirectoryPicker) {
+            alert('Your browser does not support direct folder access. Use "Pick .json File" to load a session.');
+            return;
+        }
+        try {
+            const picked = await window.showDirectoryPicker({ mode: 'readwrite' });
+            let targetHandle = picked;
+            if (picked.name.toLowerCase() !== 'evalbricks') {
+                targetHandle = await picked.getDirectoryHandle('evalbricks', { create: true });
+            }
+            const ok = await ensureReadWritePermission(targetHandle);
+            if (!ok) return;
+
+            evalbricksDirHandle = targetHandle;
+            await persistDirHandle(targetHandle);
+            await refreshSessionsFromFolder();
+        } catch (err) {
+            if (err.name !== 'AbortError') {
+                alert('Could not access folder: ' + err.message);
+            }
+        }
+    }
+
+    function renderModeSessionList(slug, emptyLabel) {
+        const container = document.getElementById('sessions-' + slug);
+        const list = sessionsByMode[slug] || [];
+        if (!list.length) {
+            container.innerHTML = `<div class="empty-sessions">${emptyLabel}</div>`;
+            return;
+        }
+        container.innerHTML = '<div class="session-list">' + list.map((item, idx) => `
+            <div class="session-row">
+                <button type="button" class="session-name" onclick="openModeSession('${slug}', ${idx})">${escapeHtml(item.name)}</button>
+                <div class="session-meta">
+                    <span class="session-pill">${item.recordCount} records</span>
+                    <button type="button" class="session-open-link" onclick="openModeSession('${slug}', ${idx})">Open Session &rarr;</button>
+                </div>
+            </div>
+        `).join('') + '</div>';
+    }
+
+    function renderAllModeSessionLists() {
+        renderModeSessionList('tryout', 'No TryOut sessions found in evalbricks folder.');
+        renderModeSessionList('practice', 'No Practice sessions found in evalbricks folder.');
+        renderModeSessionList('postgame', 'No Post Game sessions found in evalbricks folder.');
+    }
+
+    async function refreshSessionsFromFolder() {
+        const statusEl = document.getElementById('evalbricksDirStatus');
+        if (!evalbricksDirHandle) return;
+
+        sessionsByMode.tryout = [];
+        sessionsByMode.practice = [];
+        sessionsByMode.postgame = [];
+
+        for await (const [name, entry] of evalbricksDirHandle.entries()) {
+            if (entry.kind !== 'file' || !name.toLowerCase().endsWith('.json')) continue;
+            try {
+                const file = await entry.getFile();
+                const text = await file.text();
+                const data = JSON.parse(text);
+                if (data.app !== 'evalbricks') continue;
+
+                const slug = normalizeModeSlug(data.mode || name);
+                const rawCount = Array.isArray(data.cached_raw) ? data.cached_raw.length : 0;
+                const procCount = Array.isArray(data.cached_processed) ? data.cached_processed.length : 0;
+
+                sessionsByMode[slug].push({
+                    name: name,
+                    mode: data.mode || 'TryOut Mode',
+                    recordCount: procCount > 0 ? procCount : rawCount,
+                    lastModified: file.lastModified || 0,
+                    bundle: data
+                });
+            } catch (e) {
+                // Ignore non-session JSON files
+            }
+        }
+
+        Object.keys(sessionsByMode).forEach(slug => {
+            sessionsByMode[slug].sort((a, b) => b.lastModified - a.lastModified);
+        });
+
+        const totalCount = sessionsByMode.tryout.length + sessionsByMode.practice.length + sessionsByMode.postgame.length;
+        statusEl.innerHTML = 'Local folder: <strong>evalbricks</strong> (' + totalCount + ' total session(s) across TryOut, Practice, and Post Game)';
+        renderAllModeSessionLists();
+    }
+
+    async function openModeSession(slug, idx) {
+        const item = (sessionsByMode[slug] || [])[idx];
+        if (!item) return;
+        try {
+            const res = await fetch('/import-session', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ bundle: item.bundle, expected_mode: item.mode })
+            });
+            const data = await res.json();
+            if (res.ok && data.redirect) {
+                window.location.href = data.redirect;
+            } else {
+                alert(data.error || 'Could not open session.');
+            }
+        } catch (err) {
+            alert('Error opening session: ' + err.message);
+        }
+    }
+
+    async function saveCurrentToModeFolder(modeName, slug) {
+        if (!evalbricksDirHandle) {
+            await selectEvalbricksFolder();
+            if (!evalbricksDirHandle) return;
+        }
+        const ok = await ensureReadWritePermission(evalbricksDirHandle);
+        if (!ok) return;
+
+        try {
+            const res = await fetch('/export-session?format=json', {
+                headers: { 'X-Requested-With': 'fetch' }
+            });
+            const payload = await res.json();
+            if (!res.ok || !payload.bundle) {
+                alert(payload.error || 'Could not export current session.');
+                return;
+            }
+
+            // Stamp this saved file specifically to the chosen mode
+            payload.bundle.mode = modeName;
+            payload.bundle.mode_slug = slug;
+            const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+            const modeFileName = `evalbricks_${slug}_${stamp}.json`;
+            payload.bundle.session_name = modeFileName;
+
+            const fileHandle = await evalbricksDirHandle.getFileHandle(modeFileName, { create: true });
+            const writable = await fileHandle.createWritable();
+            await writable.write(JSON.stringify(payload.bundle, null, 2));
+            await writable.close();
+            await refreshSessionsFromFolder();
+        } catch (err) {
+            alert('Failed to save session to mode folder: ' + err.message);
+        }
+    }
+
+    function triggerFallbackForMode(modeName) {
+        pendingFallbackMode = modeName;
+        document.getElementById('fallbackSessionFile').click();
+    }
+
+    async function uploadFallbackSessionFile(event) {
+        const file = event.target.files[0];
+        if (!file) return;
+        const formData = new FormData();
+        formData.append('session_file', file);
+        if (pendingFallbackMode) {
+            formData.append('expected_mode', pendingFallbackMode);
+        }
+        try {
+            const res = await fetch('/import-session', { method: 'POST', body: formData });
+            const data = await res.json();
+            if (res.ok && data.redirect) {
+                window.location.href = data.redirect;
+            } else {
+                alert(data.error || 'Could not load session file.');
+            }
+        } catch (err) {
+            alert('Error loading session file: ' + err.message);
+        } finally {
+            pendingFallbackMode = '';
+            event.target.value = '';
+        }
+    }
+
+    function escapeHtml(str) {
+        return String(str).replace(/[&<>"']/g, s => ({
+            '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+        }[s]));
+    }
+
+    window.addEventListener('DOMContentLoaded', async () => {
+        if (!window.showDirectoryPicker) return;
+        try {
+            const savedHandle = await getPersistedDirHandle();
+            if (savedHandle) {
+                const perm = await savedHandle.queryPermission({ mode: 'readwrite' });
+                if (perm === 'granted') {
+                    evalbricksDirHandle = savedHandle;
+                    await refreshSessionsFromFolder();
+                } else {
+                    document.getElementById('evalbricksDirStatus').innerHTML =
+                        'Saved folder <strong>evalbricks</strong> found on this device. Click <strong>Select / Create evalbricks Folder</strong> to grant access and populate each mode\'s list.';
+                }
+            }
+        } catch (e) {
+            // Ignore IndexedDB lookup errors
+        }
+    });
+</script>
 </body>
 </html>
 """
