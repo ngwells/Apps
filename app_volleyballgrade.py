@@ -2849,6 +2849,7 @@ UPLOAD_PAGE_HTML = """<!DOCTYPE html>
 </head> 
 <body> 
 """ + SHARED_NAV + """
+""" + SESSION_TOP_BAR_HTML + """
 <div class="container"> 
     <h2>Data Upload Manager</h2> 
     <p style="color:#666;">Manage your imported spreadsheet files separately alongside your captured active voice logs.</p> 
@@ -2928,6 +2929,7 @@ LINEUP_PAGE_HTML = """<!DOCTYPE html>
 </head> 
 <body> 
 """ + SHARED_NAV + """
+""" + SESSION_TOP_BAR_HTML + """
 <div class="container"> 
     <h2>Line Up Builder Workspace</h2> 
     <p style="color:#666; text-align: center;">Select a configuration grid below to evaluate tactical alignment blueprints via Mistral AI.</p> 
@@ -3837,6 +3839,7 @@ ANALYTICS_PAGE_HTML = """<!DOCTYPE html>
 </head> 
 <body> 
 """ + SHARED_NAV + """
+""" + SESSION_TOP_BAR_HTML + """
 <div class="container"> 
     <h2>Analytics & Unified Data Reporting</h2> 
     
