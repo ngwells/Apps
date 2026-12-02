@@ -372,7 +372,12 @@ def reset_password():
 def index():
     if "user_id" not in session:
         return redirect(url_for("login"))
-    return render_template_string(LANDING_PAGE_HTML, shared_nav=SHARED_NAV)
+    saved_sessions = get_saved_local_sessions(session["user_id"])
+    return render_template_string(
+        LANDING_PAGE_HTML,
+        shared_nav=SHARED_NAV,
+        saved_sessions=saved_sessions,
+    )
 
 @app.route("/system/reset-session", methods=["POST"])
 def reset_session():
@@ -383,7 +388,104 @@ def reset_session():
 
 # --- Mode & Local Session Management Routes ---
 
-# --- Mode & Local Session Management Routes ---
+# --- Local Session Storage Helpers ---
+SESSIONS_DIR = os.path.join(app.instance_path, "saved_sessions")
+os.makedirs(SESSIONS_DIR, exist_ok=True)
+
+def get_saved_local_sessions(user_id):
+    """Scans saved_sessions/ for the current user's JSON session files."""
+    sessions_list = []
+    if not os.path.exists(SESSIONS_DIR):
+        return sessions_list
+
+    for fname in sorted(os.listdir(SESSIONS_DIR), reverse=True):
+        if not fname.endswith(".json"):
+            continue
+        fpath = os.path.join(SESSIONS_DIR, fname)
+        try:
+            with open(fpath, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            # Filter by user_id if stored, or show all local sessions
+            if data.get("user_id") and str(data.get("user_id")) != str(user_id):
+                continue
+            raw_count = len(data.get("cached_raw") or [])
+            proc_count = len(data.get("cached_processed") or [])
+            sessions_list.append({
+                "filename": fname,
+                "name": data.get("session_name") or fname,
+                "mode": data.get("mode", "TryOut Mode"),
+                "record_count": proc_count if proc_count > 0 else raw_count,
+                "saved_at": data.get("saved_at", ""),
+            })
+        except Exception:
+            continue
+    return sessions_list
+
+
+@app.route("/save-local-session", methods=["POST"])
+def save_local_session():
+    """Saves the current session state to disk so it appears under Saved Local Sessions."""
+    if "user_id" not in session:
+        return jsonify({"error": "Unauthorized"}), 401
+
+    req_data = request.get_json(silent=True) or {}
+    active_mode = session.get("active_mode", "TryOut Mode")
+    mode_slug = active_mode.lower().replace(" ", "_")
+    timestamp = datetime.datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+    custom_name = req_data.get("session_name") or f"{timestamp}_{mode_slug}.json"
+    safe_filename = re.sub(r"[^a-zA-Z0-9_.-]", "_", custom_name)
+    if not safe_filename.endswith(".json"):
+        safe_filename += ".json"
+
+    session_bundle = {
+        "app": "evalbricks",
+        "version": "1.0",
+        "user_id": str(session["user_id"]),
+        "session_name": safe_filename,
+        "mode": active_mode,
+        "saved_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        "cached_raw": cache.get("cached_raw") or [],
+        "cached_processed": cache.get("cached_processed") or [],
+    }
+
+    with open(os.path.join(SESSIONS_DIR, safe_filename), "w", encoding="utf-8") as f:
+        json.dump(session_bundle, f, indent=2)
+
+    return jsonify({"status": "success", "filename": safe_filename})
+
+
+@app.route("/open-session/<filename>", methods=["GET"])
+def open_session(filename):
+    """Loads a saved local session file into cache and opens its mode workspace."""
+    if "user_id" not in session:
+        return redirect(url_for("login"))
+
+    safe_filename = os.path.basename(filename)
+    fpath = os.path.join(SESSIONS_DIR, safe_filename)
+    if not os.path.exists(fpath):
+        return redirect(url_for("index"))
+
+    with open(fpath, "r", encoding="utf-8") as f:
+        bundle = json.load(f)
+
+    loaded_mode = bundle.get("mode", "TryOut Mode")
+    session["active_mode"] = loaded_mode
+    cache.set("cached_raw", bundle.get("cached_raw", []))
+    cache.set("cached_processed", bundle.get("cached_processed", []))
+
+    mode_route_map = {
+        "TryOut Mode": url_for("tryout_mode"),
+        "Practice Mode": url_for("practice_mode"),
+        "Post Game Mode": url_for("postgame_mode"),
+    }
+    return redirect(mode_route_map.get(loaded_mode, url_for("tryout_mode")))
+
+
+
+
+
+
+
 @app.route("/start-mode/<mode_name>", methods=["GET"])
 def start_mode(mode_name):
     if "user_id" not in session:
@@ -1610,6 +1712,7 @@ LANDING_PAGE_HTML = """<!DOCTYPE html>
             display: grid;
             grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
             gap: 20px;
+            margin-bottom: 36px;
         }
         .mode-card {
             background: var(--card-bg);
@@ -1663,124 +1766,176 @@ LANDING_PAGE_HTML = """<!DOCTYPE html>
             cursor: pointer;
         }
         .btn-primary:hover { background: var(--primary-hover); }
-        .btn-secondary {
-            display: block;
-            text-align: center;
+        .modes-topbar {
+            width: 100%;
+            max-width: 1100px;
+            margin: 0 auto 14px auto;
+            display: flex;
+            justify-content: flex-end;
+        }
+        .btn-logout-mode {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
             background: #1e293b;
-            color: #e2e8f0;
+            color: #f8fafc;
+            text-decoration: none;
             font-weight: 600;
             font-size: 0.9rem;
-            padding: 10px 14px;
+            padding: 10px 16px;
             border-radius: 8px;
             border: 1px solid #334155;
             cursor: pointer;
+            transition: background 0.15s ease, border-color 0.15s ease;
         }
-        .btn-secondary:hover { background: #273549; }
-            .modes-topbar {
-      width: 100%;
-      max-width: 1100px;
-      margin: 0 auto 14px auto;
-      display: flex;
-      justify-content: flex-end;
-    }
-    .btn-logout-mode {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      background: #1e293b;
-      color: #f8fafc;
-      text-decoration: none;
-      font-weight: 600;
-      font-size: 0.9rem;
-      padding: 10px 16px;
-      border-radius: 8px;
-      border: 1px solid #334155;
-      cursor: pointer;
-      transition: background 0.15s ease, border-color 0.15s ease;
-    }
-    .btn-logout-mode:hover {
-      background: #273549;
-      border-color: #475569;
-    }
-        </style>
-    </head>
-    <body>
-    <div class="modes-topbar">
-    <a href="/logout" class="btn-logout-mode">🚪 Log Out</a>
+        .btn-logout-mode:hover {
+            background: #273549;
+            border-color: #475569;
+        }
+
+        /* --- Saved Local Sessions List (Video Annotator Style) --- */
+        .saved-sessions-section {
+            margin-top: 12px;
+        }
+        .saved-sessions-title {
+            font-size: 1.15rem;
+            font-weight: 700;
+            margin: 0 0 14px 0;
+            color: var(--text-main);
+        }
+        .session-list {
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+        }
+        .session-row {
+            background: var(--card-bg);
+            border: 1px solid var(--border-color);
+            border-radius: 10px;
+            padding: 14px 18px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            transition: border-color 0.15s ease, background 0.15s ease;
+        }
+        .session-row:hover {
+            border-color: rgba(96, 165, 250, 0.45);
+            background: #162033;
+        }
+        .session-name {
+            font-weight: 600;
+            font-size: 0.95rem;
+            color: #60a5fa;
+            text-decoration: none;
+            word-break: break-all;
+        }
+        .session-name:hover {
+            text-decoration: underline;
+        }
+        .session-meta {
+            display: flex;
+            align-items: center;
+            gap: 14px;
+            flex-shrink: 0;
+        }
+        .session-pill {
+            font-size: 0.78rem;
+            font-weight: 500;
+            color: #cbd5e1;
+            background: #1e293b;
+            border: 1px solid #334155;
+            padding: 4px 10px;
+            border-radius: 999px;
+        }
+        .session-open-link {
+            font-size: 0.9rem;
+            font-weight: 600;
+            color: #60a5fa;
+            text-decoration: none;
+            white-space: nowrap;
+        }
+        .session-open-link:hover {
+            color: #93c5fd;
+        }
+        .empty-sessions {
+            background: var(--card-bg);
+            border: 1px dashed var(--border-color);
+            border-radius: 10px;
+            padding: 20px;
+            text-align: center;
+            color: var(--text-muted);
+            font-size: 0.9rem;
+        }
+    </style>
+</head>
+<body>
+<div class="modes-topbar">
+  <a href="/logout" class="btn-logout-mode">🚪 Log Out</a>
+</div>
+<div class="container">
+    <div class="header">
+        <h1>Eval<span>Bricks</span> Workspace Modes</h1>
+        <p>Start a new session in a mode below or reopen a previously saved session.</p>
     </div>
-    <div class="container">
-        <div class="header">
-            <h1>Eval<span>Bricks</span> Workspace Modes</h1>
-            <p>Choose a mode below to start a brand-new session or load a previously saved session from your local drive.</p>
+
+    <div class="mode-grid">
+        <div class="mode-card">
+            <div>
+                <span class="mode-badge">Active Workspace</span>
+                <h2>TryOut Mode</h2>
+                <p>Full tryout evaluation workspace with all original landing/evaluation tools, logging, and data workflows intact.</p>
+            </div>
+            <div class="mode-actions">
+                <a href="/start-mode/tryout?new=1" class="btn-primary">+ Create New Session</a>
+            </div>
         </div>
 
-        <div class="mode-grid">
-            <div class="mode-card">
-                <div>
-                    <span class="mode-badge">Active Workspace</span>
-                    <h2>TryOut Mode</h2>
-                    <p>Full tryout evaluation workspace with all original landing/evaluation tools, logging, and data workflows intact.</p>
-                </div>
-                <div class="mode-actions">
-                    <a href="/start-mode/tryout?new=1" class="btn-primary">+ Create New Session</a>
-                    <button type="button" class="btn-secondary" onclick="openModeSessionPicker('TryOut Mode')">📂 Load Previous Session</button>
-                </div>
+        <div class="mode-card">
+            <div>
+                <span class="mode-badge">Placeholder</span>
+                <h2>Practice Mode</h2>
+                <p>Blank placeholder page ready for future Practice Mode workflows. Supports session creation and local session loading.</p>
             </div>
-
-            <div class="mode-card">
-                <div>
-                    <span class="mode-badge">Placeholder</span>
-                    <h2>Practice Mode</h2>
-                    <p>Blank placeholder page ready for future Practice Mode workflows. Supports session creation and local session loading.</p>
-                </div>
-                <div class="mode-actions">
-                    <a href="/start-mode/practice?new=1" class="btn-primary">+ Create New Session</a>
-                    <button type="button" class="btn-secondary" onclick="openModeSessionPicker('Practice Mode')">📂 Load Previous Session</button>
-                </div>
+            <div class="mode-actions">
+                <a href="/start-mode/practice?new=1" class="btn-primary">+ Create New Session</a>
             </div>
+        </div>
 
-            <div class="mode-card">
-                <div>
-                    <span class="mode-badge">Placeholder</span>
-                    <h2>Post Game Mode</h2>
-                    <p>Blank placeholder page ready for future Post Game Mode workflows. Supports session creation and local session loading.</p>
-                </div>
-                <div class="mode-actions">
-                    <a href="/start-mode/postgame?new=1" class="btn-primary">+ Create New Session</a>
-                    <button type="button" class="btn-secondary" onclick="openModeSessionPicker('Post Game Mode')">📂 Load Previous Session</button>
-                </div>
+        <div class="mode-card">
+            <div>
+                <span class="mode-badge">Placeholder</span>
+                <h2>Post Game Mode</h2>
+                <p>Blank placeholder page ready for future Post Game Mode workflows. Supports session creation and local session loading.</p>
+            </div>
+            <div class="mode-actions">
+                <a href="/start-mode/postgame?new=1" class="btn-primary">+ Create New Session</a>
             </div>
         </div>
     </div>
 
-    <input type="file" id="modeSessionInput" accept=".json" style="display: none;" onchange="uploadModeSession(event)">
-    <script>
-        let selectedExpectedMode = 'TryOut Mode';
-        function openModeSessionPicker(modeName) {
-            selectedExpectedMode = modeName;
-            document.getElementById('modeSessionInput').click();
-        }
-        async function uploadModeSession(event) {
-            const file = event.target.files[0];
-            if (!file) return;
-            const formData = new FormData();
-            formData.append('session_file', file);
-            formData.append('expected_mode', selectedExpectedMode);
-            try {
-                const res = await fetch('/import-session', { method: 'POST', body: formData });
-                const data = await res.json();
-                if (res.ok && data.redirect) {
-                    window.location.href = data.redirect;
-                } else {
-                    alert(data.error || 'Failed to load session.');
-                }
-            } catch (err) {
-                alert('Error loading session: ' + err.message);
-            } finally {
-                event.target.value = '';
-            }
-        }
-    </script>
+    <div class="saved-sessions-section">
+        <h2 class="saved-sessions-title">Saved Local Sessions</h2>
+        {% if saved_sessions %}
+            <div class="session-list">
+                {% for s in saved_sessions %}
+                <div class="session-row">
+                    <a href="/open-session/{{ s.filename }}" class="session-name">{{ s.name }}</a>
+                    <div class="session-meta">
+                        <span class="session-pill">{{ s.mode }}</span>
+                        <span class="session-pill">{{ s.record_count }} records</span>
+                        <a href="/open-session/{{ s.filename }}" class="session-open-link">Open Session &rarr;</a>
+                    </div>
+                </div>
+                {% endfor %}
+            </div>
+        {% else %}
+            <div class="empty-sessions">
+                No saved local sessions yet. Start a new session above and save it to see it listed here.
+            </div>
+        {% endif %}
+    </div>
+</div>
 </body>
 </html>
 """
