@@ -850,6 +850,7 @@ def upload_manager():
     
     return render_template_string(
         UPLOAD_PAGE_HTML,
+        active_mode=active_mode,
         raw_data_table=raw_data_table,
         processed_data_table=processed_data_table,
         uploaded_data_table=uploaded_data_table,
@@ -907,6 +908,7 @@ def create_lineup():
         uploaded_count=len(uploaded_session),
         selected_sport=selected_sport,
         selected_format=selected_format,
+        active_mode=active_mode,
         blueprint_table=blueprint_table
     )
 
@@ -1233,6 +1235,7 @@ def analytics():
     return render_template_string(
         ANALYTICS_PAGE_HTML,
         raw_table=raw_table,
+        active_mode=active_mode,
         processed_table=processed_table,
         uploaded_table=uploaded_table,
         blueprint_table=blueprint_table,
@@ -1620,8 +1623,8 @@ SESSION_TOP_BAR_HTML = """
 <div style="display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; max-width: 1100px; margin: 12px auto 16px auto; padding: 12px 18px; background: #0f172a; color: #f8fafc; border-radius: 10px; border: 1px solid rgba(148, 163, 184, 0.22); box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);">
     <div style="display: flex; align-items: center; gap: 10px;">
         <span style="color: #94a3b8; font-size: 0.85rem; font-weight: 500;">Active Mode:</span>
-        <span style="background: rgba(37, 99, 235, 0.2); color: #60a5fa; border: 1px solid rgba(96, 165, 250, 0.45); padding: 4px 12px; border-radius: 999px; font-size: 0.85rem; font-weight: 700;">
-            {{ active_mode }}
+        <span id="topBarActiveModeBadge" style="background: rgba(37, 99, 235, 0.2); color: #60a5fa; border: 1px solid rgba(96, 165, 250, 0.45); padding: 4px 12px; border-radius: 999px; font-size: 0.85rem; font-weight: 700;">
+            {{ active_mode or 'TryOut Mode' }}
         </span>
     </div>
     <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px;">
@@ -1631,36 +1634,41 @@ SESSION_TOP_BAR_HTML = """
         <button type="button" onclick="triggerTopBarLoad()" style="color: #e2e8f0; background: #1e293b; border: 1px solid #475569; font-size: 0.85rem; font-weight: 600; padding: 7px 13px; border-radius: 6px; cursor: pointer;">
             📂 Load Session
         </button>
-        <a href="/export-session" style="background: #2563eb; color: #ffffff; text-decoration: none; font-size: 0.85rem; font-weight: 700; padding: 7px 15px; border-radius: 6px;">
+        <button type="button" onclick="triggerTopBarSave()" style="background: #2563eb; color: #ffffff; border: none; font-size: 0.85rem; font-weight: 700; padding: 7px 15px; border-radius: 6px; cursor: pointer;">
             💾 Save Session
-        </a>
+        </button>
         <input type="file" id="topBarSessionFile" accept=".json" style="display: none;" onchange="handleTopBarSessionUpload(event)">
     </div>
 </div>
 <script>
-function triggerTopBarLoad() {
-    const input = document.getElementById('topBarSessionFile');
-    if (input) input.click();
+(function hydrateTopBarMode() {
+    const badge = document.getElementById('topBarActiveModeBadge');
+    if (!badge) return;
+    const params = new URLSearchParams(window.location.search);
+    const fromQuery = params.get('mode');
+    const fromStorage = sessionStorage.getItem('evalbricks_active_mode');
+    const currentText = badge.textContent.trim();
+    const resolved = fromQuery || (currentText && currentText !== 'None' ? currentText : fromStorage) || 'TryOut Mode';
+    badge.textContent = resolved;
+    sessionStorage.setItem('evalbricks_active_mode', resolved);
+})();
+
+function getTopBarModeInfo() {
+    const badge = document.getElementById('topBarActiveModeBadge');
+    const modeName = (badge && badge.textContent.trim()) || sessionStorage.getItem('evalbricks_active_mode') || 'TryOut Mode';
+    const lower = modeName.toLowerCase();
+    const slug = lower.includes('practice') ? 'practice' : (lower.includes('post') ? 'postgame' : 'tryout');
+    return { modeName, slug };
 }
-async function handleTopBarSessionUpload(event) {
-    const file = event.target.files[0];
-    if (!file) return;
-    const formData = new FormData();
-    formData.append('session_file', file);
-    formData.append('expected_mode', '{{ active_mode }}');
-    try {
-        const res = await fetch('/import-session', { method: 'POST', body: formData });
-        const data = await res.json();
-        if (res.ok && data.redirect) {
-            window.location.href = data.redirect;
-        } else {
-            alert(data.error || 'Could not load session file.');
-        }
-    } catch (err) {
-        alert('Error uploading session file: ' + err.message);
-    } finally {
-        event.target.value = '';
+
+async function triggerTopBarSave() {
+    const { modeName, slug } = getTopBarModeInfo();
+    if (typeof overwriteCurrentModeSession === 'function') {
+        await overwriteCurrentModeSession(modeName, slug);
+        return;
     }
+    // Fallback if overwriteCurrentModeSession isn't loaded on this page
+    window.location.href = `/export-session?mode=${encodeURIComponent(slug)}`;
 }
 </script>
 """
