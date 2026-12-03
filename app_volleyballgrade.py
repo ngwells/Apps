@@ -389,14 +389,76 @@ def reset_session():
 # --- Mode & Local Session Management Routes ---
 
 # --- Local Session Storage Helpers ---
-SESSIONS_DIR = os.path.join(app.instance_path, "saved_sessions")
+# --- Local Session Storage Helpers & Complete State Serialization ---
+SESSIONS_DIR = os.path.join(app.instance_path, "evalbricks")
 os.makedirs(SESSIONS_DIR, exist_ok=True)
 
+ALL_CACHE_KEYS = [
+    "cached_raw",
+    "cached_processed",
+    "cached_uploaded",
+    "processed_was_overridden",
+    "selected_sport",
+    "selected_format",
+    "cached_blueprint",
+    "similarity_results_html",
+    "position_rankings_json",
+    "barchart_data",
+    "wordcloud_data",
+    "sankey_json",
+]
+
+def build_full_session_bundle(mode_override=None, custom_name=None):
+    """Captures the active mode and EVERY cached variable created during the session."""
+    active_mode = mode_override or session.get("active_mode", "TryOut Mode")
+    mode_slug = (
+        "practice" if "practice" in active_mode.lower()
+        else ("postgame" if "post" in active_mode.lower() else "tryout")
+    )
+    timestamp = datetime.datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+    session_name = custom_name or session.get("current_session_filename") or f"evalbricks_{mode_slug}_{timestamp}.json"
+    if not session_name.endswith(".json"):
+        session_name += ".json"
+
+    bundle = {
+        "app": "evalbricks",
+        "version": "2.0",
+        "user_id": str(session.get("user_id", "")),
+        "session_name": session_name,
+        "mode": active_mode,
+        "mode_slug": mode_slug,
+        "saved_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+    }
+    for key in ALL_CACHE_KEYS:
+        val = cache.get(key)
+        bundle[key] = val if val is not None else ([] if key in ("cached_raw", "cached_processed", "cached_uploaded") else None)
+    return bundle
+
+def restore_full_session_bundle(bundle, expected_mode=None):
+    """Restores active mode and EVERY cached variable back into server session and cache."""
+    loaded_mode = bundle.get("mode") or expected_mode or "TryOut Mode"
+    mode_slug = (
+        "practice" if "practice" in loaded_mode.lower()
+        else ("postgame" if "post" in loaded_mode.lower() else "tryout")
+    )
+    session["active_mode"] = loaded_mode
+    session["active_mode_slug"] = mode_slug
+    if bundle.get("session_name"):
+        session["current_session_filename"] = bundle["session_name"]
+
+    for key in ALL_CACHE_KEYS:
+        if key in bundle and bundle[key] is not None:
+            cache.set(key, bundle[key])
+        else:
+            cache.delete(key)
+
+    return loaded_mode
+
 def get_saved_local_sessions(user_id):
-    """Scans saved_sessions/ for the current user's JSON session files."""
-    sessions_list = []
+    """Scans instance/evalbricks/ for server-side fallback session files grouped by mode."""
+    grouped = {"tryout": [], "practice": [], "postgame": []}
     if not os.path.exists(SESSIONS_DIR):
-        return sessions_list
+        return grouped
 
     for fname in sorted(os.listdir(SESSIONS_DIR), reverse=True):
         if not fname.endswith(".json"):
@@ -405,58 +467,51 @@ def get_saved_local_sessions(user_id):
         try:
             with open(fpath, "r", encoding="utf-8") as f:
                 data = json.load(f)
-            # Filter by user_id if stored, or show all local sessions
             if data.get("user_id") and str(data.get("user_id")) != str(user_id):
                 continue
+            mode_str = data.get("mode", "TryOut Mode")
+            slug = (
+                "practice" if "practice" in mode_str.lower()
+                else ("postgame" if "post" in mode_str.lower() else "tryout")
+            )
             raw_count = len(data.get("cached_raw") or [])
             proc_count = len(data.get("cached_processed") or [])
-            sessions_list.append({
+            grouped[slug].append({
                 "filename": fname,
                 "name": data.get("session_name") or fname,
-                "mode": data.get("mode", "TryOut Mode"),
+                "mode": mode_str,
                 "record_count": proc_count if proc_count > 0 else raw_count,
                 "saved_at": data.get("saved_at", ""),
             })
         except Exception:
             continue
-    return sessions_list
+    return grouped
 
 
 @app.route("/save-local-session", methods=["POST"])
 def save_local_session():
-    """Saves the current session state to disk so it appears under Saved Local Sessions."""
+    """Saves the complete session state to disk inside instance/evalbricks/ and returns the bundle."""
     if "user_id" not in session:
         return jsonify({"error": "Unauthorized"}), 401
 
     req_data = request.get_json(silent=True) or {}
-    active_mode = session.get("active_mode", "TryOut Mode")
-    mode_slug = active_mode.lower().replace(" ", "_")
-    timestamp = datetime.datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
-    custom_name = req_data.get("session_name") or f"{timestamp}_{mode_slug}.json"
-    safe_filename = re.sub(r"[^a-zA-Z0-9_.-]", "_", custom_name)
-    if not safe_filename.endswith(".json"):
-        safe_filename += ".json"
+    mode_override = req_data.get("mode")
+    custom_name = req_data.get("session_name")
+    bundle = build_full_session_bundle(mode_override=mode_override, custom_name=custom_name)
 
-    session_bundle = {
-        "app": "evalbricks",
-        "version": "1.0",
-        "user_id": str(session["user_id"]),
-        "session_name": safe_filename,
-        "mode": active_mode,
-        "saved_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
-        "cached_raw": cache.get("cached_raw") or [],
-        "cached_processed": cache.get("cached_processed") or [],
-    }
+    safe_filename = re.sub(r"[^a-zA-Z0-9_.-]", "_", bundle["session_name"])
+    bundle["session_name"] = safe_filename
+    session["current_session_filename"] = safe_filename
 
     with open(os.path.join(SESSIONS_DIR, safe_filename), "w", encoding="utf-8") as f:
-        json.dump(session_bundle, f, indent=2)
+        json.dump(bundle, f, indent=2)
 
-    return jsonify({"status": "success", "filename": safe_filename})
+    return jsonify({"status": "success", "filename": safe_filename, "bundle": bundle})
 
 
 @app.route("/open-session/<filename>", methods=["GET"])
 def open_session(filename):
-    """Loads a saved local session file into cache and opens its mode workspace."""
+    """Loads a saved server-side session file into cache and opens its mode workspace."""
     if "user_id" not in session:
         return redirect(url_for("login"))
 
@@ -468,17 +523,81 @@ def open_session(filename):
     with open(fpath, "r", encoding="utf-8") as f:
         bundle = json.load(f)
 
-    loaded_mode = bundle.get("mode", "TryOut Mode")
-    session["active_mode"] = loaded_mode
-    cache.set("cached_raw", bundle.get("cached_raw", []))
-    cache.set("cached_processed", bundle.get("cached_processed", []))
-
+    loaded_mode = restore_full_session_bundle(bundle)
     mode_route_map = {
         "TryOut Mode": url_for("tryout_mode"),
         "Practice Mode": url_for("practice_mode"),
         "Post Game Mode": url_for("postgame_mode"),
     }
     return redirect(mode_route_map.get(loaded_mode, url_for("tryout_mode")))
+
+
+@app.route("/export-session", methods=["GET"])
+def export_session():
+    """Exports the complete session bundle as JSON (for File System API) or downloadable file."""
+    if "user_id" not in session:
+        if request.headers.get("X-Requested-With") == "fetch" or request.args.get("format") == "json":
+            return jsonify({"error": "Unauthorized"}), 401
+        return redirect(url_for("login"))
+
+    mode_param = request.args.get("mode")
+    mode_map = {"tryout": "TryOut Mode", "practice": "Practice Mode", "postgame": "Post Game Mode"}
+    resolved_mode = mode_map.get(str(mode_param).lower(), mode_param) if mode_param else None
+
+    bundle = build_full_session_bundle(mode_override=resolved_mode)
+    safe_filename = re.sub(r"[^a-zA-Z0-9_.-]", "_", bundle["session_name"])
+
+    # Also persist a backup copy in server's evalbricks directory
+    with open(os.path.join(SESSIONS_DIR, safe_filename), "w", encoding="utf-8") as f:
+        json.dump(bundle, f, indent=2)
+
+    if request.headers.get("X-Requested-With") == "fetch" or request.args.get("format") == "json":
+        return jsonify({"status": "success", "filename": safe_filename, "bundle": bundle})
+
+    buffer = io.BytesIO()
+    buffer.write(json.dumps(bundle, indent=2).encode("utf-8"))
+    buffer.seek(0)
+
+    return send_file(
+        buffer,
+        as_attachment=True,
+        download_name=safe_filename,
+        mimetype="application/json",
+    )
+
+
+@app.route("/import-session", methods=["POST"])
+def import_session():
+    """Restores a full session bundle from either JSON body (local folder) or multipart file upload."""
+    if "user_id" not in session:
+        return jsonify({"error": "Unauthorized"}), 401
+
+    try:
+        if request.is_json:
+            payload = request.get_json(silent=True) or {}
+            bundle = payload.get("bundle") or payload
+            expected_mode = payload.get("expected_mode", "")
+        elif "session_file" in request.files:
+            file = request.files["session_file"]
+            expected_mode = request.form.get("expected_mode", "")
+            bundle = json.load(file)
+        else:
+            return jsonify({"error": "No session payload or file provided."}), 400
+
+        if bundle.get("app") != "evalbricks":
+            return jsonify({"error": "Invalid EvalBricks session file."}), 400
+
+        loaded_mode = restore_full_session_bundle(bundle, expected_mode=expected_mode)
+
+        mode_route_map = {
+            "TryOut Mode": url_for("tryout_mode"),
+            "Practice Mode": url_for("practice_mode"),
+            "Post Game Mode": url_for("postgame_mode"),
+        }
+        redirect_url = mode_route_map.get(loaded_mode, url_for("tryout_mode"))
+        return jsonify({"status": "success", "redirect": redirect_url})
+    except Exception as e:
+        return jsonify({"error": f"Failed to parse session file: {str(e)}"}), 400
 
 
 
@@ -502,10 +621,11 @@ def start_mode(mode_name):
     session["active_mode"] = valid_modes[mode_name]
     session["active_mode_slug"] = mode_name
 
-    # Only clear cache when explicitly creating a brand-new session (?new=1)
+    # Clear ALL session variables when starting a brand-new session (?new=1)
     if request.args.get("new") == "1":
-        cache.set("cached_raw", [])
-        cache.set("cached_processed", [])
+        session.pop("current_session_filename", None)
+        for key in ALL_CACHE_KEYS:
+            cache.delete(key)
 
     if mode_name == "tryout":
         return redirect(url_for("tryout_mode"))
@@ -513,7 +633,6 @@ def start_mode(mode_name):
         return redirect(url_for("practice_mode"))
     else:
         return redirect(url_for("postgame_mode"))
-
 
 @app.route("/tryout-mode")
 def tryout_mode():
@@ -562,67 +681,6 @@ def postgame_mode():
     )
 
 
-@app.route("/export-session", methods=["GET"])
-def export_session():
-    if "user_id" not in session:
-        return redirect(url_for("login"))
-
-    active_mode = session.get("active_mode", "TryOut Mode")
-    session_bundle = {
-        "app": "evalbricks",
-        "version": "1.0",
-        "mode": active_mode,
-        "saved_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
-        "cached_raw": cache.get("cached_raw") or [],
-        "cached_processed": cache.get("cached_processed") or [],
-    }
-
-    buffer = io.BytesIO()
-    buffer.write(json.dumps(session_bundle, indent=2).encode("utf-8"))
-    buffer.seek(0)
-
-    mode_slug = active_mode.lower().replace(" ", "_")
-    timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
-    filename = f"evalbricks_{mode_slug}_{timestamp}.json"
-
-    return send_file(
-        buffer,
-        as_attachment=True,
-        download_name=filename,
-        mimetype="application/json",
-    )
-
-
-@app.route("/import-session", methods=["POST"])
-def import_session():
-    if "user_id" not in session:
-        return jsonify({"error": "Unauthorized"}), 401
-    if "session_file" not in request.files:
-        return jsonify({"error": "No file selected"}), 400
-
-    file = request.files["session_file"]
-    expected_mode = request.form.get("expected_mode", "")
-
-    try:
-        bundle = json.load(file)
-        if bundle.get("app") != "evalbricks":
-            return jsonify({"error": "Invalid EvalBricks session file."}), 400
-
-        loaded_mode = bundle.get("mode") or expected_mode or "TryOut Mode"
-        session["active_mode"] = loaded_mode
-
-        cache.set("cached_raw", bundle.get("cached_raw", []))
-        cache.set("cached_processed", bundle.get("cached_processed", []))
-
-        mode_route_map = {
-            "TryOut Mode": url_for("tryout_mode"),
-            "Practice Mode": url_for("practice_mode"),
-            "Post Game Mode": url_for("postgame_mode"),
-        }
-        redirect_url = mode_route_map.get(loaded_mode, url_for("tryout_mode"))
-        return jsonify({"status": "success", "redirect": redirect_url})
-    except Exception as e:
-        return jsonify({"error": f"Failed to parse session file: {str(e)}"}), 400
 
 @app.route("/soccer-grade")
 def soccer_grade():
@@ -1629,6 +1687,7 @@ SESSION_TOP_BAR_HTML = """
         <span id="topBarActiveModeBadge" style="background: rgba(37, 99, 235, 0.2); color: #60a5fa; border: 1px solid rgba(96, 165, 250, 0.45); padding: 4px 12px; border-radius: 999px; font-size: 0.85rem; font-weight: 700;">
             {{ active_mode or 'TryOut Mode' }}
         </span>
+        <span id="topBarSaveFeedback" style="font-size: 0.8rem; color: #34d399; font-weight: 600;"></span>
     </div>
     <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px;">
         <a href="/" style="color: #cbd5e1; background: #1e293b; border: 1px solid #334155; text-decoration: none; font-size: 0.85rem; font-weight: 600; padding: 7px 13px; border-radius: 6px;">
@@ -1664,18 +1723,134 @@ function getTopBarModeInfo() {
     return { modeName, slug };
 }
 
+function openTopBarDirDB() {
+    return new Promise((resolve, reject) => {
+        const req = indexedDB.open('EvalBricksLocalDirDB', 1);
+        req.onupgradeneeded = () => req.result.createObjectStore('handles');
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+    });
+}
+
+async function getOrCreateEvalbricksDirHandle() {
+    if (!window.showDirectoryPicker) return null;
+    try {
+        const db = await openTopBarDirDB();
+        const tx = db.transaction('handles', 'readonly');
+        const req = tx.objectStore('handles').get('evalbricksDirHandle');
+        let handle = await new Promise((resolve) => {
+            req.onsuccess = () => resolve(req.result || null);
+            req.onerror = () => resolve(null);
+        });
+
+        if (handle) {
+            let perm = await handle.queryPermission({ mode: 'readwrite' });
+            if (perm !== 'granted') {
+                perm = await handle.requestPermission({ mode: 'readwrite' });
+            }
+            if (perm === 'granted') return handle;
+        }
+
+        // Prompt user once to pick their default directory (e.g. Downloads/Documents) and auto-create 'evalbricks' subfolder
+        const picked = await window.showDirectoryPicker({ mode: 'readwrite', startIn: 'downloads' });
+        const targetHandle = picked.name.toLowerCase() === 'evalbricks'
+            ? picked
+            : await picked.getDirectoryHandle('evalbricks', { create: true });
+
+        const writeTx = db.transaction('handles', 'readwrite');
+        writeTx.objectStore('handles').put(targetHandle, 'evalbricksDirHandle');
+        await new Promise((resolve) => { writeTx.oncomplete = resolve; });
+        return targetHandle;
+    } catch (err) {
+        return null;
+    }
+}
+
 async function triggerTopBarSave() {
     const { modeName, slug } = getTopBarModeInfo();
-    if (typeof overwriteCurrentModeSession === 'function') {
-        await overwriteCurrentModeSession(modeName, slug);
-        return;
+    const feedbackEl = document.getElementById('topBarSaveFeedback');
+    if (feedbackEl) feedbackEl.textContent = 'Saving...';
+
+    try {
+        // 1. Fetch complete serialized session bundle (all variables + mode) from backend
+        const res = await fetch(`/export-session?format=json&mode=${encodeURIComponent(slug)}`, {
+            headers: { 'X-Requested-With': 'fetch' }
+        });
+        const payload = await res.json();
+        if (!res.ok || !payload.bundle) {
+            alert(payload.error || 'Could not serialize current session.');
+            if (feedbackEl) feedbackEl.textContent = '';
+            return;
+        }
+
+        payload.bundle.mode = modeName;
+        payload.bundle.mode_slug = slug;
+        const filename = payload.filename || `evalbricks_${slug}_${new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)}.json`;
+        payload.bundle.session_name = filename;
+
+        // 2. Save directly into the local 'evalbricks' folder if supported
+        const dirHandle = await getOrCreateEvalbricksDirHandle();
+        if (dirHandle) {
+            const fileHandle = await dirHandle.getFileHandle(filename, { create: true });
+            const writable = await fileHandle.createWritable();
+            await writable.write(JSON.stringify(payload.bundle, null, 2));
+            await writable.close();
+            if (feedbackEl) {
+                feedbackEl.textContent = `Saved to evalbricks/${filename}`;
+                setTimeout(() => { feedbackEl.textContent = ''; }, 4000);
+            }
+            return;
+        }
+
+        // 3. Fallback for browsers without File System Access API: standard download + server backup already saved
+        const blob = new Blob([JSON.stringify(payload.bundle, null, 2)], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+        if (feedbackEl) {
+            feedbackEl.textContent = `Saved ${filename}`;
+            setTimeout(() => { feedbackEl.textContent = ''; }, 4000);
+        }
+    } catch (err) {
+        alert('Error saving session: ' + err.message);
+        if (feedbackEl) feedbackEl.textContent = '';
     }
-    // Fallback if overwriteCurrentModeSession isn't loaded on this page
-    window.location.href = `/export-session?mode=${encodeURIComponent(slug)}`;
+}
+
+function triggerTopBarLoad() {
+    const input = document.getElementById('topBarSessionFile');
+    if (input) input.click();
+}
+
+async function handleTopBarSessionUpload(event) {
+    const file = event.target.files[0];
+    if (!file) return;
+    const { modeName } = getTopBarModeInfo();
+    const formData = new FormData();
+    formData.append('session_file', file);
+    formData.append('expected_mode', modeName);
+
+    try {
+        const res = await fetch('/import-session', { method: 'POST', body: formData });
+        const data = await res.json();
+        if (res.ok && data.redirect) {
+            window.location.href = data.redirect;
+        } else {
+            alert(data.error || 'Could not load session file.');
+        }
+    } catch (err) {
+        alert('Error loading session file: ' + err.message);
+    } finally {
+        event.target.value = '';
+    }
 }
 </script>
 """
-
 LANDING_PAGE_HTML = """<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -2033,6 +2208,9 @@ LANDING_PAGE_HTML = """<!DOCTYPE html>
     let evalbricksDirHandle = null;
     let pendingFallbackMode = '';
 
+    // Pre-populate with server-side sessions from instance/evalbricks/ grouped by mode
+    const serverSessionsByMode = {{ saved_sessions | tojson | safe }} || { tryout: [], practice: [], postgame: [] };
+
     // Separate independent session stores per mode
     const sessionsByMode = {
         tryout: [],
@@ -2045,6 +2223,24 @@ LANDING_PAGE_HTML = """<!DOCTYPE html>
         if (clean.includes('practice')) return 'practice';
         if (clean.includes('postgame')) return 'postgame';
         return 'tryout';
+    }
+
+    function seedServerSessions() {
+        ['tryout', 'practice', 'postgame'].forEach(slug => {
+            const existingNames = new Set(sessionsByMode[slug].map(s => s.name));
+            (serverSessionsByMode[slug] || []).forEach(srv => {
+                if (!existingNames.has(srv.name)) {
+                    sessionsByMode[slug].push({
+                        name: srv.name,
+                        mode: srv.mode,
+                        recordCount: srv.record_count || 0,
+                        lastModified: srv.saved_at ? Date.parse(srv.saved_at) : 0,
+                        serverFilename: srv.filename,
+                        bundle: null
+                    });
+                }
+            });
+        });
     }
 
     function openDirDB() {
@@ -2090,7 +2286,7 @@ LANDING_PAGE_HTML = """<!DOCTYPE html>
             return;
         }
         try {
-            const picked = await window.showDirectoryPicker({ mode: 'readwrite' });
+            const picked = await window.showDirectoryPicker({ mode: 'readwrite', startIn: 'downloads' });
             let targetHandle = picked;
             if (picked.name.toLowerCase() !== 'evalbricks') {
                 targetHandle = await picked.getDirectoryHandle('evalbricks', { create: true });
@@ -2120,7 +2316,7 @@ LANDING_PAGE_HTML = """<!DOCTYPE html>
                 <button type="button" class="session-name" onclick="openModeSession('${slug}', ${idx})">${escapeHtml(item.name)}</button>
                 <div class="session-meta">
                     <span class="session-pill">${item.recordCount} records</span>
-                    <button type="button" class="session-open-link" onclick="openModeSession('${slug}', ${idx})">Open Session &rarr;</button>
+                    <button type="button" class="session-open-link" onclick="openModeSession('${slug}', ${idx})">Open Session →</button>
                 </div>
             </div>
         `).join('') + '</div>';
@@ -2134,48 +2330,60 @@ LANDING_PAGE_HTML = """<!DOCTYPE html>
 
     async function refreshSessionsFromFolder() {
         const statusEl = document.getElementById('evalbricksDirStatus');
-        if (!evalbricksDirHandle) return;
-
         sessionsByMode.tryout = [];
         sessionsByMode.practice = [];
         sessionsByMode.postgame = [];
 
-        for await (const [name, entry] of evalbricksDirHandle.entries()) {
-            if (entry.kind !== 'file' || !name.toLowerCase().endsWith('.json')) continue;
-            try {
-                const file = await entry.getFile();
-                const text = await file.text();
-                const data = JSON.parse(text);
-                if (data.app !== 'evalbricks') continue;
+        if (evalbricksDirHandle) {
+            for await (const [name, entry] of evalbricksDirHandle.entries()) {
+                if (entry.kind !== 'file' || !name.toLowerCase().endsWith('.json')) continue;
+                try {
+                    const file = await entry.getFile();
+                    const text = await file.text();
+                    const data = JSON.parse(text);
+                    if (data.app !== 'evalbricks') continue;
 
-                const slug = normalizeModeSlug(data.mode || name);
-                const rawCount = Array.isArray(data.cached_raw) ? data.cached_raw.length : 0;
-                const procCount = Array.isArray(data.cached_processed) ? data.cached_processed.length : 0;
+                    const slug = normalizeModeSlug(data.mode || name);
+                    const rawCount = Array.isArray(data.cached_raw) ? data.cached_raw.length : 0;
+                    const procCount = Array.isArray(data.cached_processed) ? data.cached_processed.length : 0;
 
-                sessionsByMode[slug].push({
-                    name: name,
-                    mode: data.mode || 'TryOut Mode',
-                    recordCount: procCount > 0 ? procCount : rawCount,
-                    lastModified: file.lastModified || 0,
-                    bundle: data
-                });
-            } catch (e) {
-                // Ignore non-session JSON files
+                    sessionsByMode[slug].push({
+                        name: name,
+                        mode: data.mode || 'TryOut Mode',
+                        recordCount: procCount > 0 ? procCount : rawCount,
+                        lastModified: file.lastModified || 0,
+                        bundle: data
+                    });
+                } catch (e) {
+                    // Ignore non-session JSON files
+                }
             }
         }
+
+        // Merge any server-stored sessions not already in the local directory list
+        seedServerSessions();
 
         Object.keys(sessionsByMode).forEach(slug => {
             sessionsByMode[slug].sort((a, b) => b.lastModified - a.lastModified);
         });
 
         const totalCount = sessionsByMode.tryout.length + sessionsByMode.practice.length + sessionsByMode.postgame.length;
-        statusEl.innerHTML = 'Local folder: <strong>evalbricks</strong> (' + totalCount + ' total session(s) across TryOut, Practice, and Post Game)';
+        if (evalbricksDirHandle) {
+            statusEl.innerHTML = 'Local folder: <strong>evalbricks</strong> (' + totalCount + ' total session(s) across TryOut, Practice, and Post Game)';
+        }
         renderAllModeSessionLists();
     }
 
     async function openModeSession(slug, idx) {
         const item = (sessionsByMode[slug] || [])[idx];
         if (!item) return;
+
+        // If loaded from server fallback list, open directly via route
+        if (!item.bundle && item.serverFilename) {
+            window.location.href = `/open-session/${encodeURIComponent(item.serverFilename)}`;
+            return;
+        }
+
         try {
             const res = await fetch('/import-session', {
                 method: 'POST',
@@ -2202,7 +2410,7 @@ LANDING_PAGE_HTML = """<!DOCTYPE html>
         if (!ok) return;
 
         try {
-            const res = await fetch('/export-session?format=json', {
+            const res = await fetch(`/export-session?format=json&mode=${encodeURIComponent(slug)}`, {
                 headers: { 'X-Requested-With': 'fetch' }
             });
             const payload = await res.json();
@@ -2211,7 +2419,6 @@ LANDING_PAGE_HTML = """<!DOCTYPE html>
                 return;
             }
 
-            // Stamp this saved file specifically to the chosen mode
             payload.bundle.mode = modeName;
             payload.bundle.mode_slug = slug;
             const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
@@ -2259,11 +2466,15 @@ LANDING_PAGE_HTML = """<!DOCTYPE html>
 
     function escapeHtml(str) {
         return String(str).replace(/[&<>"']/g, s => ({
-            '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+            '&': '&', '<': '<', '>': '>', '"': '"', "'": '''
         }[s]));
     }
 
     window.addEventListener('DOMContentLoaded', async () => {
+        // Render any server-side saved sessions immediately on load
+        seedServerSessions();
+        renderAllModeSessionLists();
+
         if (!window.showDirectoryPicker) return;
         try {
             const savedHandle = await getPersistedDirHandle();
@@ -2274,7 +2485,7 @@ LANDING_PAGE_HTML = """<!DOCTYPE html>
                     await refreshSessionsFromFolder();
                 } else {
                     document.getElementById('evalbricksDirStatus').innerHTML =
-                        'Saved folder <strong>evalbricks</strong> found on this device. Click <strong>Select / Create evalbricks Folder</strong> to grant access and populate each mode\'s list.';
+                        'Saved folder <strong>evalbricks</strong> found on this device. Click <strong>Select / Create evalbricks Folder</strong> to grant access and sync local files.';
                 }
             }
         } catch (e) {
