@@ -1773,6 +1773,14 @@ async function clearSavedHandleFromDB() {
     } catch (e) {}
 }
 
+async function resolveEvalbricksSubfolder(pickedHandle) {
+    const pickedName = (pickedHandle.name || '').toLowerCase();
+    if (pickedName === 'evalbricks') {
+        return pickedHandle;
+    }
+    return await pickedHandle.getDirectoryHandle('evalbricks', { create: true });
+}
+
 async function getOrCreateEvalbricksDirHandle() {
     if (!window.showDirectoryPicker) return null;
 
@@ -1785,33 +1793,27 @@ async function getOrCreateEvalbricksDirHandle() {
                 perm = await savedHandle.requestPermission({ mode: 'readwrite' });
             }
             if (perm === 'granted') {
-                if (savedHandle.name.toLowerCase() === 'evalbricks') {
-                    // Verify directory still exists on disk
-                    await savedHandle.getDirectoryHandle('.', { create: false }).catch(async () => {
-                        throw new Error('Stale handle');
-                    });
-                    return savedHandle;
-                }
-                const sub = await savedHandle.getDirectoryHandle('evalbricks', { create: true });
-                await saveHandleToDB(sub);
-                return sub;
+                await savedHandle.getDirectoryHandle('.', { create: false }).catch(async () => {
+                    throw new Error('Stale handle');
+                });
+                const evalbricksDir = await resolveEvalbricksSubfolder(savedHandle);
+                await saveHandleToDB(evalbricksDir);
+                return evalbricksDir;
             }
         }
     } catch (staleErr) {
         await clearSavedHandleFromDB();
     }
 
-    // 2. Prompt user to select default folder (e.g. Downloads) and create 'evalbricks' subfolder
+    // 2. Prompt user to select or create a folder (evalbricks, New folder, or any parent folder)
+    alert('Please create or select a folder named "evalbricks" (or pick any parent folder) so EvalBricks can save your session files inside the "evalbricks" folder.');
     try {
         const picked = await window.showDirectoryPicker({
             id: 'evalbricks-default-root',
             mode: 'readwrite',
             startIn: 'downloads'
         });
-        const evalbricksDir = picked.name.toLowerCase() === 'evalbricks'
-            ? picked
-            : await picked.getDirectoryHandle('evalbricks', { create: true });
-
+        const evalbricksDir = await resolveEvalbricksSubfolder(picked);
         await saveHandleToDB(evalbricksDir);
         return evalbricksDir;
     } catch (err) {
@@ -1889,7 +1891,6 @@ async function triggerTopBarSave() {
                 }
                 return;
             } catch (fsErr) {
-                // If directory handle became invalid mid-operation, clear it and fall back to download
                 await clearSavedHandleFromDB();
             }
         }
@@ -1934,7 +1935,6 @@ async function handleTopBarSessionUpload(event) {
 }
 </script>
 """
-
 
 LANDING_PAGE_HTML = """<!DOCTYPE html>
 <html lang="en">
@@ -2375,6 +2375,15 @@ LANDING_PAGE_HTML = """<!DOCTYPE html>
         });
     }
 
+    async function clearPersistedDirHandle() {
+        try {
+            const db = await openDirDB();
+            const tx = db.transaction(STORE_NAME, 'readwrite');
+            tx.objectStore(STORE_NAME).delete(DIR_KEY);
+            await new Promise((resolve) => { tx.oncomplete = resolve; });
+        } catch (e) {}
+    }
+
     async function ensureReadWritePermission(handle) {
         if (!handle || !handle.queryPermission) return false;
         let perm = await handle.queryPermission({ mode: 'readwrite' });
@@ -2383,21 +2392,27 @@ LANDING_PAGE_HTML = """<!DOCTYPE html>
         return perm === 'granted';
     }
 
+    async function resolveLandingEvalbricksHandle(pickedHandle) {
+        const pickedName = (pickedHandle.name || '').toLowerCase();
+        if (pickedName === 'evalbricks') {
+            return pickedHandle;
+        }
+        return await pickedHandle.getDirectoryHandle('evalbricks', { create: true });
+    }
+
     async function selectEvalbricksFolder() {
         if (!window.showDirectoryPicker) {
             alert('Your browser does not support direct folder access. Use "Pick .json File" to load a session.');
             return;
         }
+        alert('Please create or select a folder named "evalbricks" (or pick "New folder" / any parent folder) so EvalBricks can read and save inside the "evalbricks" folder.');
         try {
             const picked = await window.showDirectoryPicker({
                 id: 'evalbricks-default-root',
                 mode: 'readwrite',
                 startIn: 'downloads'
             });
-            let targetHandle = picked;
-            if (picked.name.toLowerCase() !== 'evalbricks') {
-                targetHandle = await picked.getDirectoryHandle('evalbricks', { create: true });
-            }
+            const targetHandle = await resolveLandingEvalbricksHandle(picked);
             const ok = await ensureReadWritePermission(targetHandle);
             if (!ok) return;
 
@@ -2435,15 +2450,10 @@ LANDING_PAGE_HTML = """<!DOCTYPE html>
         renderModeSessionList('postgame', 'No Post Game sessions listed yet.');
     }
 
-    async function refreshSessionsFromFolder() {
-        const statusEl = document.getElementById('evalbricksDirStatus');
-        sessionsByMode.tryout = [];
-        sessionsByMode.practice = [];
-        sessionsByMode.postgame = [];
-
-        if (evalbricksDirHandle) {
-            for await (const [name, entry] of evalbricksDirHandle.entries()) {
-                if (entry.kind !== 'file' || !name.toLowerCase().endsWith('.json')) continue;
+    async function scanDirectoryForEvalbricksSessions(dirHandle, allowSubfolderLookup) {
+        if (!dirHandle) return;
+        for await (const [name, entry] of dirHandle.entries()) {
+            if (entry.kind === 'file' && name.toLowerCase().endsWith('.json')) {
                 try {
                     const file = await entry.getFile();
                     const text = await file.text();
@@ -2454,14 +2464,36 @@ LANDING_PAGE_HTML = """<!DOCTYPE html>
                     const rawCount = Array.isArray(data.cached_raw) ? data.cached_raw.length : 0;
                     const procCount = Array.isArray(data.cached_processed) ? data.cached_processed.length : 0;
 
-                    sessionsByMode[slug].push({
-                        name: name,
-                        mode: data.mode || 'TryOut Mode',
-                        recordCount: procCount > 0 ? procCount : rawCount,
-                        lastModified: file.lastModified || 0,
-                        bundle: data
-                    });
+                    if (!sessionsByMode[slug].some(existing => existing.name === name)) {
+                        sessionsByMode[slug].push({
+                            name: name,
+                            mode: data.mode || 'TryOut Mode',
+                            recordCount: procCount > 0 ? procCount : rawCount,
+                            lastModified: file.lastModified || 0,
+                            bundle: data
+                        });
+                    }
                 } catch (e) {}
+            } else if (allowSubfolderLookup && entry.kind === 'directory' && name.toLowerCase() === 'evalbricks') {
+                await scanDirectoryForEvalbricksSessions(entry, false);
+            }
+        }
+    }
+
+    async function refreshSessionsFromFolder() {
+        const statusEl = document.getElementById('evalbricksDirStatus');
+        sessionsByMode.tryout = [];
+        sessionsByMode.practice = [];
+        sessionsByMode.postgame = [];
+
+        if (evalbricksDirHandle) {
+            try {
+                const resolvedDir = await resolveLandingEvalbricksHandle(evalbricksDirHandle);
+                evalbricksDirHandle = resolvedDir;
+                await scanDirectoryForEvalbricksSessions(resolvedDir, true);
+            } catch (err) {
+                await clearPersistedDirHandle();
+                evalbricksDirHandle = null;
             }
         }
 
@@ -2520,7 +2552,9 @@ LANDING_PAGE_HTML = """<!DOCTYPE html>
 
             payload.bundle.mode = modeName;
             payload.bundle.mode_slug = slug;
-            const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+            const now = new Date();
+            const pad = n => String(n).padStart(2, '0');
+            const stamp = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}_${pad(now.getHours())}-${pad(now.getMinutes())}-${pad(now.getSeconds())}`;
             const modeFileName = `evalbricks_${slug}_${stamp}.json`;
             payload.bundle.session_name = modeFileName;
 
@@ -2538,7 +2572,8 @@ LANDING_PAGE_HTML = """<!DOCTYPE html>
             localStorage.setItem('evalbricks_saved_sessions_v2', JSON.stringify(rawStore));
 
             if (hasDirPerm) {
-                const fileHandle = await evalbricksDirHandle.getFileHandle(modeFileName, { create: true });
+                const targetDir = await resolveLandingEvalbricksHandle(evalbricksDirHandle);
+                const fileHandle = await targetDir.getFileHandle(modeFileName, { create: true });
                 const writable = await fileHandle.createWritable();
                 await writable.write(JSON.stringify(payload.bundle, null, 2));
                 await writable.close();
@@ -2607,6 +2642,7 @@ LANDING_PAGE_HTML = """<!DOCTYPE html>
         } catch (e) {}
     });
 </script>
+
 </body>
 </html>
 """
