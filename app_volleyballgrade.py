@@ -1725,6 +1725,13 @@ function getTopBarModeInfo() {
     return { modeName, slug };
 }
 
+function buildSafeSessionFilename(slug) {
+    const now = new Date();
+    const pad = n => String(n).padStart(2, '0');
+    const stamp = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}_${pad(now.getHours())}-${pad(now.getMinutes())}-${pad(now.getSeconds())}`;
+    return `evalbricks_${slug}_${stamp}.json`;
+}
+
 function openTopBarDirDB() {
     return new Promise((resolve, reject) => {
         const req = indexedDB.open('EvalBricksLocalDirDB', 1);
@@ -1757,25 +1764,45 @@ async function saveHandleToDB(handle) {
     } catch (e) {}
 }
 
+async function clearSavedHandleFromDB() {
+    try {
+        const db = await openTopBarDirDB();
+        const tx = db.transaction('handles', 'readwrite');
+        tx.objectStore('handles').delete('evalbricksDirHandle');
+        await new Promise((resolve) => { tx.oncomplete = resolve; });
+    } catch (e) {}
+}
+
 async function getOrCreateEvalbricksDirHandle() {
     if (!window.showDirectoryPicker) return null;
+
+    // 1. Try existing handle from IndexedDB; if stale/missing on disk, clear it and re-prompt once
     try {
-        let handle = await getSavedHandleFromDB();
-        if (handle) {
-            let perm = await handle.queryPermission({ mode: 'readwrite' });
+        const savedHandle = await getSavedHandleFromDB();
+        if (savedHandle) {
+            let perm = await savedHandle.queryPermission({ mode: 'readwrite' });
             if (perm !== 'granted') {
-                perm = await handle.requestPermission({ mode: 'readwrite' });
+                perm = await savedHandle.requestPermission({ mode: 'readwrite' });
             }
             if (perm === 'granted') {
-                if (handle.name.toLowerCase() !== 'evalbricks') {
-                    const sub = await handle.getDirectoryHandle('evalbricks', { create: true });
-                    await saveHandleToDB(sub);
-                    return sub;
+                if (savedHandle.name.toLowerCase() === 'evalbricks') {
+                    // Verify directory still exists on disk
+                    await savedHandle.getDirectoryHandle('.', { create: false }).catch(async () => {
+                        throw new Error('Stale handle');
+                    });
+                    return savedHandle;
                 }
-                return handle;
+                const sub = await savedHandle.getDirectoryHandle('evalbricks', { create: true });
+                await saveHandleToDB(sub);
+                return sub;
             }
         }
+    } catch (staleErr) {
+        await clearSavedHandleFromDB();
+    }
 
+    // 2. Prompt user to select default folder (e.g. Downloads) and create 'evalbricks' subfolder
+    try {
         const picked = await window.showDirectoryPicker({
             id: 'evalbricks-default-root',
             mode: 'readwrite',
@@ -1813,13 +1840,24 @@ function mirrorSessionToBrowserIndex(slug, filename, bundle) {
     }
 }
 
+function downloadSessionFallback(filename, bundle) {
+    const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+}
+
 async function triggerTopBarSave() {
     const { modeName, slug } = getTopBarModeInfo();
     const feedbackEl = document.getElementById('topBarSaveFeedback');
     if (feedbackEl) feedbackEl.textContent = 'Saving...';
 
     try {
-        // Request folder permission first on initial save while click activation is active
         const dirHandle = await getOrCreateEvalbricksDirHandle();
 
         const res = await fetch(`/export-session?format=json&mode=${encodeURIComponent(slug)}`, {
@@ -1834,33 +1872,29 @@ async function triggerTopBarSave() {
 
         payload.bundle.mode = modeName;
         payload.bundle.mode_slug = slug;
-        const filename = payload.filename || `evalbricks_${slug}_${new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)}.json`;
+        const filename = payload.filename || buildSafeSessionFilename(slug);
         payload.bundle.session_name = filename;
 
         mirrorSessionToBrowserIndex(slug, filename, payload.bundle);
 
         if (dirHandle) {
-            const fileHandle = await dirHandle.getFileHandle(filename, { create: true });
-            const writable = await fileHandle.createWritable();
-            await writable.write(JSON.stringify(payload.bundle, null, 2));
-            await writable.close();
-            if (feedbackEl) {
-                feedbackEl.textContent = `✓ Saved to evalbricks/${filename}`;
-                setTimeout(() => { feedbackEl.textContent = ''; }, 4000);
+            try {
+                const fileHandle = await dirHandle.getFileHandle(filename, { create: true });
+                const writable = await fileHandle.createWritable();
+                await writable.write(JSON.stringify(payload.bundle, null, 2));
+                await writable.close();
+                if (feedbackEl) {
+                    feedbackEl.textContent = `✓ Saved to evalbricks/${filename}`;
+                    setTimeout(() => { feedbackEl.textContent = ''; }, 4000);
+                }
+                return;
+            } catch (fsErr) {
+                // If directory handle became invalid mid-operation, clear it and fall back to download
+                await clearSavedHandleFromDB();
             }
-            return;
         }
 
-        const blob = new Blob([JSON.stringify(payload.bundle, null, 2)], { type: 'application/json' });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = filename;
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        URL.revokeObjectURL(url);
-
+        downloadSessionFallback(filename, payload.bundle);
         if (feedbackEl) {
             feedbackEl.textContent = `✓ Saved ${filename}`;
             setTimeout(() => { feedbackEl.textContent = ''; }, 4000);
