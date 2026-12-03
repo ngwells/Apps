@@ -1782,9 +1782,9 @@ async function resolveEvalbricksSubfolder(pickedHandle) {
 }
 
 async function getOrCreateEvalbricksDirHandle() {
-    if (!window.showDirectoryPicker) return null;
+    if (typeof window.showDirectoryPicker !== 'function') return null;
 
-    // 1. Try existing handle from IndexedDB; if stale/missing on disk, clear it and re-prompt once
+    // 1. Reuse existing folder handle if permission is granted and folder is still accessible
     try {
         const savedHandle = await getSavedHandleFromDB();
         if (savedHandle) {
@@ -1793,9 +1793,6 @@ async function getOrCreateEvalbricksDirHandle() {
                 perm = await savedHandle.requestPermission({ mode: 'readwrite' });
             }
             if (perm === 'granted') {
-                await savedHandle.getDirectoryHandle('.', { create: false }).catch(async () => {
-                    throw new Error('Stale handle');
-                });
                 const evalbricksDir = await resolveEvalbricksSubfolder(savedHandle);
                 await saveHandleToDB(evalbricksDir);
                 return evalbricksDir;
@@ -1805,8 +1802,7 @@ async function getOrCreateEvalbricksDirHandle() {
         await clearSavedHandleFromDB();
     }
 
-    // 2. Prompt user to select or create a folder (evalbricks, New folder, or any parent folder)
-    alert('Please create or select a folder named "evalbricks" (or pick any parent folder) so EvalBricks can save your session files inside the "evalbricks" folder.');
+    // 2. Open native folder picker directly so user can select or create a folder
     try {
         const picked = await window.showDirectoryPicker({
             id: 'evalbricks-default-root',
@@ -1935,6 +1931,7 @@ async function handleTopBarSessionUpload(event) {
 }
 </script>
 """
+
 
 LANDING_PAGE_HTML = """<!DOCTYPE html>
 <html lang="en">
