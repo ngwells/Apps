@@ -2298,10 +2298,10 @@ LANDING_PAGE_HTML = """<!DOCTYPE html>
         postgame: []
     };
 
-    function normalizeModeSlug(modeStr) {
-        const clean = String(modeStr || '').toLowerCase().replace(/[^a-z]/g, '');
-        if (clean.includes('practice')) return 'practice';
-        if (clean.includes('postgame')) return 'postgame';
+    function normalizeModeSlug(modeStr, filenameStr = '') {
+        const combined = `${String(modeStr || '')} ${String(filenameStr || '')}`.toLowerCase().replace(/[^a-z]/g, '');
+        if (combined.includes('practice')) return 'practice';
+        if (combined.includes('postgame')) return 'postgame';
         return 'tryout';
     }
 
@@ -2398,16 +2398,15 @@ LANDING_PAGE_HTML = """<!DOCTYPE html>
     }
 
     async function selectEvalbricksFolder() {
-        if (!window.showDirectoryPicker) {
+        if (typeof window.showDirectoryPicker !== 'function') {
             alert('Your browser does not support direct folder access. Use "Pick .json File" to load a session.');
             return;
         }
-        alert('Please create or select a folder named "evalbricks" (or pick "New folder" / any parent folder) so EvalBricks can read and save inside the "evalbricks" folder.');
         try {
             const picked = await window.showDirectoryPicker({
                 id: 'evalbricks-default-root',
                 mode: 'readwrite',
-                startIn: 'downloads'
+                startIn: 'documents'
             });
             const targetHandle = await resolveLandingEvalbricksHandle(picked);
             const ok = await ensureReadWritePermission(targetHandle);
@@ -2425,6 +2424,7 @@ LANDING_PAGE_HTML = """<!DOCTYPE html>
 
     function renderModeSessionList(slug, emptyLabel) {
         const container = document.getElementById('sessions-' + slug);
+        if (!container) return;
         const list = sessionsByMode[slug] || [];
         if (!list.length) {
             container.innerHTML = `<div class="empty-sessions">${emptyLabel}</div>`;
@@ -2447,32 +2447,33 @@ LANDING_PAGE_HTML = """<!DOCTYPE html>
         renderModeSessionList('postgame', 'No Post Game sessions listed yet.');
     }
 
-    async function scanDirectoryForEvalbricksSessions(dirHandle, allowSubfolderLookup) {
-        if (!dirHandle) return;
+    async function scanDirectoryRecursive(dirHandle, depth = 0) {
+        if (!dirHandle || depth > 3) return;
         for await (const [name, entry] of dirHandle.entries()) {
             if (entry.kind === 'file' && name.toLowerCase().endsWith('.json')) {
                 try {
                     const file = await entry.getFile();
                     const text = await file.text();
                     const data = JSON.parse(text);
-                    if (data.app !== 'evalbricks') continue;
+                    const isEvalbricksBundle = data && (data.app === 'evalbricks' || Array.isArray(data.cached_raw) || Array.isArray(data.cached_processed));
+                    if (!isEvalbricksBundle) continue;
 
-                    const slug = normalizeModeSlug(data.mode || name);
+                    const slug = normalizeModeSlug(data.mode, name);
                     const rawCount = Array.isArray(data.cached_raw) ? data.cached_raw.length : 0;
                     const procCount = Array.isArray(data.cached_processed) ? data.cached_processed.length : 0;
 
                     if (!sessionsByMode[slug].some(existing => existing.name === name)) {
                         sessionsByMode[slug].push({
                             name: name,
-                            mode: data.mode || 'TryOut Mode',
+                            mode: data.mode || (slug === 'practice' ? 'Practice Mode' : (slug === 'postgame' ? 'Post Game Mode' : 'TryOut Mode')),
                             recordCount: procCount > 0 ? procCount : rawCount,
                             lastModified: file.lastModified || 0,
                             bundle: data
                         });
                     }
                 } catch (e) {}
-            } else if (allowSubfolderLookup && entry.kind === 'directory' && name.toLowerCase() === 'evalbricks') {
-                await scanDirectoryForEvalbricksSessions(entry, false);
+            } else if (entry.kind === 'directory') {
+                await scanDirectoryRecursive(entry, depth + 1);
             }
         }
     }
@@ -2485,9 +2486,10 @@ LANDING_PAGE_HTML = """<!DOCTYPE html>
 
         if (evalbricksDirHandle) {
             try {
-                const resolvedDir = await resolveLandingEvalbricksHandle(evalbricksDirHandle);
-                evalbricksDirHandle = resolvedDir;
-                await scanDirectoryForEvalbricksSessions(resolvedDir, true);
+                const perm = await evalbricksDirHandle.queryPermission({ mode: 'readwrite' });
+                if (perm === 'granted') {
+                    await scanDirectoryRecursive(evalbricksDirHandle, 0);
+                }
             } catch (err) {
                 await clearPersistedDirHandle();
                 evalbricksDirHandle = null;
@@ -2497,10 +2499,12 @@ LANDING_PAGE_HTML = """<!DOCTYPE html>
         mergeSavedSessionsFromAllSources();
 
         const totalCount = sessionsByMode.tryout.length + sessionsByMode.practice.length + sessionsByMode.postgame.length;
-        if (evalbricksDirHandle) {
-            statusEl.innerHTML = 'Connected folder: <strong>evalbricks</strong> (' + totalCount + ' total session(s) across TryOut, Practice, and Post Game)';
-        } else if (totalCount > 0) {
-            statusEl.innerHTML = 'Showing <strong>' + totalCount + '</strong> saved session(s). Click <strong>Select / Create evalbricks Folder</strong> to sync local folder files.';
+        if (statusEl) {
+            if (evalbricksDirHandle) {
+                statusEl.innerHTML = 'Connected folder: <strong>' + escapeHtml(evalbricksDirHandle.name || 'evalbricks') + '</strong> (' + totalCount + ' total session(s) across TryOut, Practice, and Post Game)';
+            } else if (totalCount > 0) {
+                statusEl.innerHTML = 'Showing <strong>' + totalCount + '</strong> saved session(s). Click <strong>Select / Create evalbricks Folder</strong> to sync local folder files.';
+            }
         }
         renderAllModeSessionLists();
     }
@@ -2621,12 +2625,13 @@ LANDING_PAGE_HTML = """<!DOCTYPE html>
         renderAllModeSessionLists();
 
         const totalInitial = sessionsByMode.tryout.length + sessionsByMode.practice.length + sessionsByMode.postgame.length;
-        if (totalInitial > 0) {
-            document.getElementById('evalbricksDirStatus').innerHTML =
+        const statusEl = document.getElementById('evalbricksDirStatus');
+        if (statusEl && totalInitial > 0) {
+            statusEl.innerHTML =
                 'Showing <strong>' + totalInitial + '</strong> saved session(s) across modes. Click <strong>Select / Create evalbricks Folder</strong> to sync local folder files.';
         }
 
-        if (!window.showDirectoryPicker) return;
+        if (typeof window.showDirectoryPicker !== 'function') return;
         try {
             const savedHandle = await getPersistedDirHandle();
             if (savedHandle) {
