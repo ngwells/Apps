@@ -636,35 +636,6 @@ def import_session():
 
 
 
-@app.route("/start-mode/<mode_name>", methods=["GET"])
-def start_mode(mode_name):
-    if "user_id" not in session:
-        return redirect(url_for("login"))
-
-    valid_modes = {
-        "tryout": "TryOut Mode",
-        "practice": "Practice Mode",
-        "postgame": "Post Game Mode",
-    }
-    if mode_name not in valid_modes:
-        return redirect(url_for("index"))
-
-    session["active_mode"] = valid_modes[mode_name]
-    session["active_mode_slug"] = mode_name
-
-    # Clear ALL session variables when starting a brand-new session (?new=1)
-    if request.args.get("new") == "1":
-        session.pop("current_session_filename", None)
-        for key in ALL_CACHE_KEYS:
-            cache.delete(key)
-
-    if mode_name == "tryout":
-        return redirect(url_for("tryout_mode"))
-    elif mode_name == "practice":
-        return redirect(url_for("practice_mode"))
-    else:
-        return redirect(url_for("postgame_mode"))
-
 @app.route("/tryout-mode")
 def tryout_mode():
     if "user_id" not in session:
