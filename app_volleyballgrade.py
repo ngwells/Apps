@@ -4151,56 +4151,108 @@ function selectFormat(clickedButton, formatValue) {
     });
 }
 
+function renderPreformattedText(container, text) {
+    container.replaceChildren();
+    const pre = document.createElement("pre");
+    pre.style.whiteSpace = "pre-wrap";
+    pre.style.margin = "0";
+    pre.style.fontFamily = "monospace";
+    pre.style.fontSize = "13px";
+    pre.textContent = String(text ?? "");
+    container.appendChild(pre);
+}
+
+function renderStatusMessage(container, message, isError = false) {
+    container.replaceChildren();
+    const span = document.createElement("span");
+    span.style.fontStyle = isError ? "normal" : "italic";
+    span.style.fontWeight = isError ? "bold" : "normal";
+    span.style.color = isError ? "var(--danger-color, #c0392b)" : "#666";
+    span.textContent = String(message ?? "");
+    container.appendChild(span);
+}
+
 function getActiveBoardPlayers() {
-    const cfg = SPORT_FORMATS[selectedSportName];
-    if (!cfg || !cfg.wrapperId) return [];
+    const activeSport = (typeof selectedSportName !== "undefined" && selectedSportName) || "soccer";
+    const cfg = (typeof SPORT_FORMATS !== "undefined" && SPORT_FORMATS[activeSport]) || null;
+    if (!cfg || !cfg.wrapperId) {
+        return Array.isArray(currentPlayers) ? currentPlayers : [];
+    }
     const wrapper = document.getElementById(cfg.wrapperId);
-    if (wrapper && wrapper.style.display !== 'none' && Array.isArray(currentPlayers)) {
+    if (wrapper && wrapper.style.display !== "none" && Array.isArray(currentPlayers)) {
         return currentPlayers;
     }
-    return [];
+    return Array.isArray(currentPlayers) ? currentPlayers : [];
 }
 
 async function runTacticalPrompt() {
-    if (!selectedFormatName) return alert("Please choose a lineup layout format.");
-    const runButton = document.getElementById('execute-btn');
-    const spinner = document.getElementById('loading-spinner');
-    const responseAnchor = document.getElementById('response-anchor');
-    const boardPositionsCell = document.getElementById('board-positions-cell');
+    const activeFormat = (typeof selectedFormatName !== "undefined" && selectedFormatName) || "";
+    if (!activeFormat) {
+        alert("Please choose a lineup layout format.");
+        return;
+    }
 
-    runButton.disabled = true;
-    spinner.style.display = "block";
+    const activeSport = (typeof selectedSportName !== "undefined" && selectedSportName) || "soccer";
+    const runButton = document.getElementById("execute-btn");
+    const spinner = document.getElementById("loading-spinner");
+    const responseAnchor = document.getElementById("response-anchor");
+    const boardPositionsCell = document.getElementById("board-positions-cell");
+
+    if (runButton) runButton.disabled = true;
+    if (spinner) spinner.style.display = "block";
+    if (responseAnchor) {
+        renderStatusMessage(responseAnchor, "Generating blueprint dataframe...", false);
+    }
 
     const boardPlayersPayload = getActiveBoardPlayers();
 
     try {
-        const response = await fetch('/create-lineup/generate-tactics', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+        const response = await fetch("/create-lineup/generate-tactics", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            credentials: "same-origin",
             body: JSON.stringify({
-                sport: selectedSportName,
-                format_type: selectedFormatName,
-                board_players: boardPlayersPayload
-            })
+                sport: activeSport,
+                format_type: activeFormat,
+                board_players: boardPlayersPayload,
+            }),
         });
-        const data = await response.json();
-        spinner.style.display = "none";
-        runButton.disabled = false;
 
-        if (data.status === 'success') {
-            responseAnchor.innerHTML = data.html_payload;
-            if (boardPositionsCell) {
-                boardPositionsCell.innerHTML = data.board_payload || '<span style="color: #999; font-style: italic; font-weight: normal;">No active board positions found.</span>';
+        const data = await response.json();
+
+        if (!response.ok || !data || data.status !== "success") {
+            const errMsg = (data && data.message) || `Request failed (${response.status})`;
+            if (responseAnchor) {
+                renderStatusMessage(responseAnchor, `Error: ${errMsg}`, true);
             }
-        } else {
-            responseAnchor.innerHTML = `<span style="color:var(--danger-color); font-weight:bold;">Error: ${data.message}</span>`;
+            return;
+        }
+
+        if (boardPositionsCell && typeof data.board_summary_html === "string" && data.board_summary_html.trim()) {
+            boardPositionsCell.innerHTML = data.board_summary_html;
+        }
+
+        const tacticsList = Array.isArray(data.tactics) ? data.tactics : [];
+        if (responseAnchor) {
+            if (tacticsList.length > 0) {
+                renderPreformattedText(responseAnchor, JSON.stringify(tacticsList, null, 2));
+            } else {
+                renderStatusMessage(responseAnchor, "No generated tactics returned.", false);
+            }
         }
     } catch (err) {
-        spinner.style.display = "none";
-        runButton.disabled = false;
-        responseAnchor.innerHTML = '<span style="color:var(--danger-color); font-weight:bold;">Network pipeline failure.</span>';
+        console.error("Error running tactical prompt:", err);
+        if (responseAnchor) {
+            const msg = err && err.message ? err.message : String(err);
+            renderStatusMessage(responseAnchor, `Error: ${msg}`, true);
+        }
+    } finally {
+        if (spinner) spinner.style.display = "none";
+        if (runButton) runButton.disabled = false;
     }
 }
+
+
 
 function clearBlueprintFrame() {
     fetch('/create-lineup/clear-blueprint', { method: 'POST' })
