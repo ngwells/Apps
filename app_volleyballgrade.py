@@ -1772,6 +1772,7 @@ SESSION_TOP_BAR_HTML = """
 const TOPBAR_DB_NAME = 'EvalBricksLocalDirDB';
 const TOPBAR_STORE_NAME = 'handles';
 const TOPBAR_DIR_KEY = 'evalbricksSubfolderHandle';
+const SAVED_PATHS_STORAGE_KEY = 'evalbricks_saved_paths_v1';
 const TARGET_PARENT_FOLDER = 'New Folder';
 const TARGET_SUB_FOLDER = 'evalbricks';
 
@@ -1845,17 +1846,16 @@ async function clearSavedHandleFromDB() {
 
 async function ensureNewFolderEvalbricksPath(pickedHandle) {
     const nameLower = (pickedHandle.name || '').toLowerCase();
-    // If user already selected 'evalbricks' directly, use it
     if (nameLower === TARGET_SUB_FOLDER) {
-        return pickedHandle;
+        return { dirHandle: pickedHandle, folderPath: `${TARGET_PARENT_FOLDER}/${TARGET_SUB_FOLDER}` };
     }
-    // If user already selected 'New Folder', create/open 'evalbricks' inside it
     if (nameLower === TARGET_PARENT_FOLDER.toLowerCase()) {
-        return await pickedHandle.getDirectoryHandle(TARGET_SUB_FOLDER, { create: true });
+        const sub = await pickedHandle.getDirectoryHandle(TARGET_SUB_FOLDER, { create: true });
+        return { dirHandle: sub, folderPath: `${TARGET_PARENT_FOLDER}/${TARGET_SUB_FOLDER}` };
     }
-    // Otherwise create 'New Folder' and then 'evalbricks' inside it: <picked>/New Folder/evalbricks
     const newFolderHandle = await pickedHandle.getDirectoryHandle(TARGET_PARENT_FOLDER, { create: true });
-    return await newFolderHandle.getDirectoryHandle(TARGET_SUB_FOLDER, { create: true });
+    const evalbricksHandle = await newFolderHandle.getDirectoryHandle(TARGET_SUB_FOLDER, { create: true });
+    return { dirHandle: evalbricksHandle, folderPath: `${pickedHandle.name}/${TARGET_PARENT_FOLDER}/${TARGET_SUB_FOLDER}` };
 }
 
 async function verifyReadWrite(handle) {
@@ -1866,56 +1866,57 @@ async function verifyReadWrite(handle) {
     return perm === 'granted';
 }
 
-async function getOrCreateNewFolderEvalbricksHandle(forcePicker = false) {
+async function getOrCreateNewFolderEvalbricksHandle() {
     if (typeof window.showDirectoryPicker !== 'function') return null;
 
-    if (!forcePicker) {
-        try {
-            const savedHandle = await getSavedHandleFromDB();
-            if (savedHandle && await verifyReadWrite(savedHandle)) {
-                // Confirm directory is still valid on disk
-                for await (const _ of savedHandle.entries()) { break; }
-                return savedHandle;
-            }
-        } catch (staleErr) {
-            await clearSavedHandleFromDB();
+    try {
+        const savedHandle = await getSavedHandleFromDB();
+        if (savedHandle && await verifyReadWrite(savedHandle)) {
+            for await (const _ of savedHandle.entries()) { break; }
+            return { dirHandle: savedHandle, folderPath: `${TARGET_PARENT_FOLDER}/${TARGET_SUB_FOLDER}` };
         }
+    } catch (staleErr) {
+        await clearSavedHandleFromDB();
     }
 
-    // Open native folder picker immediately on user gesture
     try {
         const picked = await window.showDirectoryPicker({
             id: 'evalbricks-new-folder-root',
             mode: 'readwrite',
             startIn: 'downloads'
         });
-        const evalbricksSubHandle = await ensureNewFolderEvalbricksPath(picked);
-        if (!await verifyReadWrite(evalbricksSubHandle)) return null;
-        await saveHandleToDB(evalbricksSubHandle);
-        return evalbricksSubHandle;
+        const resolved = await ensureNewFolderEvalbricksPath(picked);
+        if (!await verifyReadWrite(resolved.dirHandle)) return null;
+        await saveHandleToDB(resolved.dirHandle);
+        return resolved;
     } catch (err) {
         return null;
     }
 }
 
-function mirrorSessionToBrowserIndex(slug, filename, bundle) {
+function recordSavedSessionPath(slug, modeName, filename, folderPath, bundle) {
     try {
-        const rawStore = JSON.parse(localStorage.getItem('evalbricks_saved_sessions_v2') || '{"tryout":[],"practice":[],"postgame":[]}');
-        if (!rawStore[slug]) rawStore[slug] = [];
+        const store = JSON.parse(localStorage.getItem(SAVED_PATHS_STORAGE_KEY) || '{"tryout":[],"practice":[],"postgame":[]}');
+        if (!store[slug]) store[slug] = [];
+
         const rawCount = Array.isArray(bundle.cached_raw) ? bundle.cached_raw.length : 0;
         const procCount = Array.isArray(bundle.cached_processed) ? bundle.cached_processed.length : 0;
+        const fullPath = `${folderPath}/${filename}`;
 
-        rawStore[slug] = rawStore[slug].filter(item => item.name !== filename);
-        rawStore[slug].unshift({
+        store[slug] = store[slug].filter(item => item.path !== fullPath && item.name !== filename);
+        store[slug].unshift({
             name: filename,
-            mode: bundle.mode,
+            path: fullPath,
+            folderPath: folderPath,
+            mode: modeName,
+            slug: slug,
             recordCount: procCount > 0 ? procCount : rawCount,
             savedAt: bundle.saved_at || new Date().toISOString(),
             bundle: bundle
         });
-        localStorage.setItem('evalbricks_saved_sessions_v2', JSON.stringify(rawStore));
+        localStorage.setItem(SAVED_PATHS_STORAGE_KEY, JSON.stringify(store));
     } catch (e) {
-        console.warn('Could not mirror session to localStorage:', e);
+        console.warn('Failed to save session path to localStorage:', e);
     }
 }
 
@@ -1937,8 +1938,7 @@ async function triggerTopBarSave() {
     if (feedbackEl) feedbackEl.textContent = 'Saving...';
 
     try {
-        // Call showDirectoryPicker first while user gesture is active
-        const targetDirHandle = await getOrCreateNewFolderEvalbricksHandle(false);
+        const resolvedDir = await getOrCreateNewFolderEvalbricksHandle();
 
         const res = await fetch(`/export-session?format=json&mode=${encodeURIComponent(slug)}`, {
             headers: { 'X-Requested-With': 'fetch' }
@@ -1954,18 +1954,19 @@ async function triggerTopBarSave() {
         payload.bundle.mode_slug = slug;
         const filename = payload.filename || buildSafeSessionFilename(slug);
         payload.bundle.session_name = filename;
-        payload.bundle.save_path = `${TARGET_PARENT_FOLDER}/${TARGET_SUB_FOLDER}/${filename}`;
 
-        mirrorSessionToBrowserIndex(slug, filename, payload.bundle);
-
-        if (targetDirHandle) {
+        if (resolvedDir && resolvedDir.dirHandle) {
             try {
-                const fileHandle = await targetDirHandle.getFileHandle(filename, { create: true });
+                const fileHandle = await resolvedDir.dirHandle.getFileHandle(filename, { create: true });
                 const writable = await fileHandle.createWritable();
                 await writable.write(JSON.stringify(payload.bundle, null, 2));
                 await writable.close();
+
+                payload.bundle.save_path = `${resolvedDir.folderPath}/${filename}`;
+                recordSavedSessionPath(slug, modeName, filename, resolvedDir.folderPath, payload.bundle);
+
                 if (feedbackEl) {
-                    feedbackEl.textContent = `✓ Saved to ${TARGET_PARENT_FOLDER}/${TARGET_SUB_FOLDER}/${filename}`;
+                    feedbackEl.textContent = `✓ Saved ${payload.bundle.save_path}`;
                     setTimeout(() => { feedbackEl.textContent = ''; }, 4000);
                 }
                 return;
@@ -1974,9 +1975,13 @@ async function triggerTopBarSave() {
             }
         }
 
+        const fallbackPath = `Downloads/${TARGET_PARENT_FOLDER}/${TARGET_SUB_FOLDER}/${filename}`;
+        payload.bundle.save_path = fallbackPath;
+        recordSavedSessionPath(slug, modeName, filename, `Downloads/${TARGET_PARENT_FOLDER}/${TARGET_SUB_FOLDER}`, payload.bundle);
         downloadSessionFallback(filename, payload.bundle);
+
         if (feedbackEl) {
-            feedbackEl.textContent = `✓ Saved ${filename}`;
+            feedbackEl.textContent = `✓ Saved ${fallbackPath}`;
             setTimeout(() => { feedbackEl.textContent = ''; }, 4000);
         }
     } catch (err) {
@@ -2370,13 +2375,12 @@ LANDING_PAGE_HTML = """<!DOCTYPE html>
     const DB_NAME = 'EvalBricksLocalDirDB';
     const STORE_NAME = 'handles';
     const DIR_KEY = 'evalbricksSubfolderHandle';
+    const PATHS_KEY = 'evalbricks_saved_paths_v1';
     const PARENT_DIR_NAME = 'New Folder';
     const SUB_DIR_NAME = 'evalbricks';
 
     let evalbricksSubfolderHandle = null;
     let pendingFallbackMode = '';
-
-    const serverSessionsByMode = {{ saved_sessions | tojson | safe }} || { tryout: [], practice: [], postgame: [] };
 
     const sessionsByMode = {
         tryout: [],
@@ -2385,9 +2389,9 @@ LANDING_PAGE_HTML = """<!DOCTYPE html>
     };
 
     const MODE_INFO = {
-        tryout: { label: 'TryOut Mode', empty: 'No TryOut sessions listed yet.' },
-        practice: { label: 'Practice Mode', empty: 'No Practice sessions listed yet.' },
-        postgame: { label: 'Post Game Mode', empty: 'No Post Game sessions listed yet.' }
+        tryout: { label: 'TryOut Mode', empty: 'No saved session path for TryOut Mode yet.' },
+        practice: { label: 'Practice Mode', empty: 'No saved session path for Practice Mode yet.' },
+        postgame: { label: 'Post Game Mode', empty: 'No saved session path for Post Game Mode yet.' }
     };
 
     function classifyModeSlug(modeStr, filename = '') {
@@ -2397,47 +2401,115 @@ LANDING_PAGE_HTML = """<!DOCTYPE html>
         return 'tryout';
     }
 
-    function addSessionToMode(slug, entry) {
-        if (!sessionsByMode[slug]) return;
-        const duplicate = sessionsByMode[slug].some(s =>
-            s.name === entry.name || (entry.drive_file_id && s.drive_file_id === entry.drive_file_id)
-        );
-        if (!duplicate) {
+    function readSavedPathsStore() {
+        try {
+            return JSON.parse(localStorage.getItem(PATHS_KEY) || '{"tryout":[],"practice":[],"postgame":[]}');
+        } catch (e) {
+            return { tryout: [], practice: [], postgame: [] };
+        }
+    }
+
+    function writeSavedPathsStore(store) {
+        try {
+            localStorage.setItem(PATHS_KEY, JSON.stringify(store));
+        } catch (e) {}
+    }
+
+    function addSavedPathEntry(slug, entry) {
+        if (!entry || !entry.path) return;
+        const exists = sessionsByMode[slug].some(item => item.path === entry.path);
+        if (!exists) {
             sessionsByMode[slug].push(entry);
         }
     }
 
-    function mergeFallbackSessions() {
-        const browserStore = JSON.parse(localStorage.getItem('evalbricks_saved_sessions_v2') || '{"tryout":[],"practice":[],"postgame":[]}');
+    async function loadSessionsFromSavedPaths() {
+        sessionsByMode.tryout = [];
+        sessionsByMode.practice = [];
+        sessionsByMode.postgame = [];
+
+        const store = readSavedPathsStore();
 
         ['tryout', 'practice', 'postgame'].forEach(slug => {
-            (browserStore[slug] || []).forEach(item => {
-                if (classifyModeSlug(item.mode, item.name) !== slug) return;
-                addSessionToMode(slug, {
-                    name: item.name,
+            const entries = Array.isArray(store[slug]) ? store[slug] : [];
+            entries.forEach(item => {
+                if (!item || !item.path) return;
+                addSavedPathEntry(slug, {
+                    name: item.name || item.path.split('/').pop(),
+                    path: item.path,
+                    folderPath: item.folderPath || `${PARENT_DIR_NAME}/${SUB_DIR_NAME}`,
                     mode: item.mode || MODE_INFO[slug].label,
                     recordCount: item.recordCount || 0,
                     lastModified: item.savedAt ? Date.parse(item.savedAt) : 0,
                     bundle: item.bundle || null
                 });
             });
+        });
 
-            const srvList = Array.isArray(serverSessionsByMode) ? [] : (serverSessionsByMode[slug] || []);
-            srvList.forEach(srv => {
-                if (classifyModeSlug(srv.mode, srv.name || srv.filename) !== slug) return;
-                addSessionToMode(slug, {
-                    name: srv.name || srv.filename,
-                    mode: srv.mode || MODE_INFO[slug].label,
-                    recordCount: srv.record_count || 0,
-                    lastModified: srv.saved_at ? Date.parse(srv.saved_at) : 0,
-                    serverFilename: srv.filename || null,
-                    drive_file_id: srv.drive_file_id || null,
-                    bundle: null
-                });
-            });
+        // If a directory handle is granted, verify/attach live file bundles for entries whose path matches
+        if (evalbricksSubfolderHandle) {
+            try {
+                const perm = await evalbricksSubfolderHandle.queryPermission({ mode: 'readwrite' });
+                if (perm === 'granted') {
+                    for await (const [name, entry] of evalbricksSubfolderHandle.entries()) {
+                        if (entry.kind !== 'file' || !name.toLowerCase().endsWith('.json')) continue;
+                        try {
+                            const file = await entry.getFile();
+                            const data = JSON.parse(await file.text());
+                            const slug = classifyModeSlug(data.mode, name);
+                            const matchedPath = `${PARENT_DIR_NAME}/${SUB_DIR_NAME}/${name}`;
 
+                            const existingIdx = sessionsByMode[slug].findIndex(s => s.path === matchedPath || s.name === name);
+                            if (existingIdx >= 0) {
+                                sessionsByMode[slug][existingIdx].bundle = data;
+                                sessionsByMode[slug][existingIdx].lastModified = file.lastModified || sessionsByMode[slug][existingIdx].lastModified;
+                            } else {
+                                addSavedPathEntry(slug, {
+                                    name: name,
+                                    path: matchedPath,
+                                    folderPath: `${PARENT_DIR_NAME}/${SUB_DIR_NAME}`,
+                                    mode: data.mode || MODE_INFO[slug].label,
+                                    recordCount: Array.isArray(data.cached_processed) && data.cached_processed.length > 0
+                                        ? data.cached_processed.length
+                                        : (Array.isArray(data.cached_raw) ? data.cached_raw.length : 0),
+                                    lastModified: file.lastModified || 0,
+                                    bundle: data
+                                });
+                                if (!store[slug]) store[slug] = [];
+                                store[slug].unshift({
+                                    name: name,
+                                    path: matchedPath,
+                                    folderPath: `${PARENT_DIR_NAME}/${SUB_DIR_NAME}`,
+                                    mode: data.mode || MODE_INFO[slug].label,
+                                    recordCount: Array.isArray(data.cached_processed) && data.cached_processed.length > 0
+                                        ? data.cached_processed.length
+                                        : (Array.isArray(data.cached_raw) ? data.cached_raw.length : 0),
+                                    savedAt: new Date(file.lastModified || Date.now()).toISOString(),
+                                    bundle: data
+                                });
+                            }
+                        } catch (e) {}
+                    }
+                    writeSavedPathsStore(store);
+                }
+            } catch (e) {}
+        }
+
+        ['tryout', 'practice', 'postgame'].forEach(slug => {
             sessionsByMode[slug].sort((a, b) => (b.lastModified || 0) - (a.lastModified || 0));
         });
+
+        const totalPaths = sessionsByMode.tryout.length + sessionsByMode.practice.length + sessionsByMode.postgame.length;
+        const statusEl = document.getElementById('evalbricksDirStatus');
+        if (statusEl) {
+            if (totalPaths > 0) {
+                statusEl.innerHTML = 'Saved path index active: <strong>' + escapeHtml(PARENT_DIR_NAME + '/' + SUB_DIR_NAME) + '</strong> (' + totalPaths + ' saved session path(s))';
+            } else {
+                statusEl.innerHTML = 'No saved session paths yet. Save a session to record its path to the mode lists.';
+            }
+        }
+
+        renderAllModeLists();
     }
 
     function renderAllModeLists() {
@@ -2451,7 +2523,10 @@ LANDING_PAGE_HTML = """<!DOCTYPE html>
             }
             container.innerHTML = '<div class="session-list">' + list.map((item, idx) => `
                 <div class="session-row">
-                    <button type="button" class="session-name" onclick="openModeSession('${slug}', ${idx})">${escapeHtml(item.name)}</button>
+                    <div>
+                        <button type="button" class="session-name" onclick="openModeSession('${slug}', ${idx})">${escapeHtml(item.name)}</button>
+                        <div style="font-size: 0.75rem; color: #94a3b8; margin-top: 2px;">${escapeHtml(item.path)}</div>
+                    </div>
                     <div class="session-meta">
                         <span class="session-pill">${item.recordCount || 0} records</span>
                         <button type="button" class="session-open-link" onclick="openModeSession('${slug}', ${idx})">Open Session →</button>
@@ -2501,13 +2576,15 @@ LANDING_PAGE_HTML = """<!DOCTYPE html>
     async function resolveNewFolderEvalbricksHandle(pickedHandle) {
         const lower = (pickedHandle.name || '').toLowerCase();
         if (lower === SUB_DIR_NAME) {
-            return pickedHandle;
+            return { dirHandle: pickedHandle, folderPath: `${PARENT_DIR_NAME}/${SUB_DIR_NAME}` };
         }
         if (lower === PARENT_DIR_NAME.toLowerCase()) {
-            return await pickedHandle.getDirectoryHandle(SUB_DIR_NAME, { create: true });
+            const sub = await pickedHandle.getDirectoryHandle(SUB_DIR_NAME, { create: true });
+            return { dirHandle: sub, folderPath: `${PARENT_DIR_NAME}/${SUB_DIR_NAME}` };
         }
         const newFolderDir = await pickedHandle.getDirectoryHandle(PARENT_DIR_NAME, { create: true });
-        return await newFolderDir.getDirectoryHandle(SUB_DIR_NAME, { create: true });
+        const evalbricksDir = await newFolderDir.getDirectoryHandle(SUB_DIR_NAME, { create: true });
+        return { dirHandle: evalbricksDir, folderPath: `${pickedHandle.name}/${PARENT_DIR_NAME}/${SUB_DIR_NAME}` };
     }
 
     async function selectEvalbricksFolder() {
@@ -2521,13 +2598,13 @@ LANDING_PAGE_HTML = """<!DOCTYPE html>
                 mode: 'readwrite',
                 startIn: 'downloads'
             });
-            const targetHandle = await resolveNewFolderEvalbricksHandle(picked);
-            const ok = await ensureReadWritePermission(targetHandle);
+            const resolved = await ensureNewFolderEvalbricksHandle(picked);
+            const ok = await ensureReadWritePermission(resolved.dirHandle);
             if (!ok) return;
 
-            evalbricksSubfolderHandle = targetHandle;
-            await persistDirHandle(targetHandle);
-            await refreshSessionsFromDirectory();
+            evalbricksSubfolderHandle = resolved.dirHandle;
+            await persistDirHandle(resolved.dirHandle);
+            await loadSessionsFromSavedPaths();
         } catch (err) {
             if (err.name !== 'AbortError') {
                 alert('Could not access folder: ' + err.message);
@@ -2535,93 +2612,27 @@ LANDING_PAGE_HTML = """<!DOCTYPE html>
         }
     }
 
-    async function scanEvalbricksDirectory(dirHandle) {
-        if (!dirHandle) return;
-        for await (const [name, entry] of dirHandle.entries()) {
-            if (entry.kind === 'file' && name.toLowerCase().endsWith('.json')) {
-                try {
-                    const file = await entry.getFile();
-                    const data = JSON.parse(await file.text());
-                    const isSession = data && (data.app === 'evalbricks' || Array.isArray(data.cached_raw) || Array.isArray(data.cached_processed));
-                    if (!isSession) continue;
-
-                    const slug = classifyModeSlug(data.mode, name);
-                    const rawCount = Array.isArray(data.cached_raw) ? data.cached_raw.length : 0;
-                    const procCount = Array.isArray(data.cached_processed) ? data.cached_processed.length : 0;
-
-                    addSessionToMode(slug, {
-                        name: name,
-                        mode: data.mode || MODE_INFO[slug].label,
-                        recordCount: procCount > 0 ? procCount : rawCount,
-                        lastModified: file.lastModified || 0,
-                        bundle: data
-                    });
-                } catch (e) {}
-            } else if (entry.kind === 'directory' && name.toLowerCase() === SUB_DIR_NAME) {
-                await scanEvalbricksDirectory(entry);
-            }
-        }
-    }
-
-    async function refreshSessionsFromDirectory() {
-        const statusEl = document.getElementById('evalbricksDirStatus');
-        sessionsByMode.tryout = [];
-        sessionsByMode.practice = [];
-        sessionsByMode.postgame = [];
-
-        if (evalbricksSubfolderHandle) {
-            try {
-                const perm = await evalbricksSubfolderHandle.queryPermission({ mode: 'readwrite' });
-                if (perm === 'granted') {
-                    await scanEvalbricksDirectory(evalbricksSubfolderHandle);
-                }
-            } catch (err) {
-                evalbricksSubfolderHandle = null;
-            }
-        }
-
-        mergeFallbackSessions();
-
-        const total = sessionsByMode.tryout.length + sessionsByMode.practice.length + sessionsByMode.postgame.length;
-        if (statusEl) {
-            if (evalbricksSubfolderHandle) {
-                statusEl.innerHTML = 'Directory: <strong>' + escapeHtml(PARENT_DIR_NAME + '/' + SUB_DIR_NAME) + '</strong> (' + total + ' session(s) across TryOut, Practice, and Post Game)';
-            } else if (total > 0) {
-                statusEl.innerHTML = 'Showing <strong>' + total + '</strong> saved session(s). Click <strong>Select / Create evalbricks Folder</strong> to bind <strong>' + escapeHtml(PARENT_DIR_NAME + '/' + SUB_DIR_NAME) + '</strong>.';
-            }
-        }
-
-        renderAllModeLists();
-    }
-
     async function openModeSession(slug, idx) {
         const item = (sessionsByMode[slug] || [])[idx];
         if (!item) return;
 
-        if (item.drive_file_id) {
-            window.location.href = `/open-drive-session/${encodeURIComponent(item.drive_file_id)}`;
-            return;
-        }
-        if (!item.bundle && item.serverFilename) {
-            window.location.href = `/open-session/${encodeURIComponent(item.serverFilename)}`;
-            return;
+        if (item.bundle) {
+            try {
+                const res = await fetch('/import-session', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ bundle: item.bundle, expected_mode: item.mode })
+                });
+                const data = await res.json();
+                if (res.ok && data.redirect) {
+                    window.location.href = data.redirect;
+                    return;
+                }
+            } catch (e) {}
         }
 
-        try {
-            const res = await fetch('/import-session', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ bundle: item.bundle, expected_mode: item.mode })
-            });
-            const data = await res.json();
-            if (res.ok && data.redirect) {
-                window.location.href = data.redirect;
-            } else {
-                alert(data.error || 'Could not open session.');
-            }
-        } catch (err) {
-            alert('Error opening session: ' + err.message);
-        }
+        alert(`Session path recorded at "${item.path}". Click "Pick .json File" to select that file if it is not cached in browser memory.`);
+        document.getElementById('fallbackSessionFile').click();
     }
 
     async function saveCurrentToModeFolder(modeName, slug) {
@@ -2647,30 +2658,39 @@ LANDING_PAGE_HTML = """<!DOCTYPE html>
             const stamp = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}_${pad(now.getHours())}-${pad(now.getMinutes())}-${pad(now.getSeconds())}`;
             const fileName = `evalbricks_${slug}_${stamp}.json`;
             payload.bundle.session_name = fileName;
-            payload.bundle.save_path = `${PARENT_DIR_NAME}/${SUB_DIR_NAME}/${fileName}`;
 
-            const rawStore = JSON.parse(localStorage.getItem('evalbricks_saved_sessions_v2') || '{"tryout":[],"practice":[],"postgame":[]}');
-            if (!rawStore[slug]) rawStore[slug] = [];
-            const rawCount = Array.isArray(payload.bundle.cached_raw) ? payload.bundle.cached_raw.length : 0;
-            const procCount = Array.isArray(payload.bundle.cached_processed) ? payload.bundle.cached_processed.length : 0;
-            rawStore[slug].unshift({
-                name: fileName,
-                mode: modeName,
-                recordCount: procCount > 0 ? procCount : rawCount,
-                savedAt: payload.bundle.saved_at,
-                bundle: payload.bundle
-            });
-            localStorage.setItem('evalbricks_saved_sessions_v2', JSON.stringify(rawStore));
-
+            let folderPath = `Downloads/${PARENT_DIR_NAME}/${SUB_DIR_NAME}`;
             if (hasPerm) {
-                const targetDir = await resolveNewFolderEvalbricksHandle(evalbricksSubfolderHandle);
-                const fh = await targetDir.getFileHandle(fileName, { create: true });
+                const resolved = await resolveNewFolderEvalbricksHandle(evalbricksSubfolderHandle);
+                evalbricksSubfolderHandle = resolved.dirHandle;
+                folderPath = resolved.folderPath;
+                const fh = await resolved.dirHandle.getFileHandle(fileName, { create: true });
                 const writable = await fh.createWritable();
                 await writable.write(JSON.stringify(payload.bundle, null, 2));
                 await writable.close();
             }
 
-            await refreshSessionsFromDirectory();
+            const fullPath = `${folderPath}/${fileName}`;
+            payload.bundle.save_path = fullPath;
+
+            const store = readSavedPathsStore();
+            if (!store[slug]) store[slug] = [];
+            const rawCount = Array.isArray(payload.bundle.cached_raw) ? payload.bundle.cached_raw.length : 0;
+            const procCount = Array.isArray(payload.bundle.cached_processed) ? payload.bundle.cached_processed.length : 0;
+            store[slug] = store[slug].filter(item => item.path !== fullPath && item.name !== fileName);
+            store[slug].unshift({
+                name: fileName,
+                path: fullPath,
+                folderPath: folderPath,
+                mode: modeName,
+                slug: slug,
+                recordCount: procCount > 0 ? procCount : rawCount,
+                savedAt: payload.bundle.saved_at || new Date().toISOString(),
+                bundle: payload.bundle
+            });
+            writeSavedPathsStore(store);
+
+            await loadSessionsFromSavedPaths();
         } catch (err) {
             alert('Failed to save session to mode: ' + err.message);
         }
@@ -2712,18 +2732,18 @@ LANDING_PAGE_HTML = """<!DOCTYPE html>
     }
 
     window.addEventListener('DOMContentLoaded', async () => {
-        await refreshSessionsFromDirectory();
-        if (typeof window.showDirectoryPicker !== 'function') return;
-        try {
-            const savedHandle = await getPersistedDirHandle();
-            if (savedHandle) {
-                const perm = await savedHandle.queryPermission({ mode: 'readwrite' });
-                if (perm === 'granted') {
-                    evalbricksSubfolderHandle = savedHandle;
-                    await refreshSessionsFromDirectory();
+        if (typeof window.showDirectoryPicker === 'function') {
+            try {
+                const savedHandle = await getPersistedDirHandle();
+                if (savedHandle) {
+                    const perm = await savedHandle.queryPermission({ mode: 'readwrite' });
+                    if (perm === 'granted') {
+                        evalbricksSubfolderHandle = savedHandle;
+                    }
                 }
-            }
-        } catch (e) {}
+            } catch (e) {}
+        }
+        await loadSessionsFromSavedPaths();
     });
 </script>
 
