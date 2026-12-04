@@ -1078,6 +1078,35 @@ def _raw_row_fingerprint(row) -> str:
     return str(row).strip()
 
 
+def _parse_llm_json_with_retry(generate_fn, max_attempts: int = 2) -> dict:
+    """Calls generate_fn() and parses JSON, retrying cleanly on JSONDecodeError."""
+    last_err = None
+    for attempt in range(max_attempts):
+        raw_text = (generate_fn(attempt) or "").strip()
+        if not raw_text:
+            last_err = ValueError("Empty response from model")
+            continue
+
+        cleaned = raw_text
+        if cleaned.startswith("```"):
+            cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned, flags=re.IGNORECASE)
+            cleaned = re.sub(r"\s*```$", "", cleaned).strip()
+
+        start = cleaned.find("{")
+        end = cleaned.rfind("}")
+        candidate = cleaned[start : end + 1] if start != -1 and end != -1 and end > start else cleaned
+
+        try:
+            return json.loads(candidate)
+        except json.JSONDecodeError as exc:
+            last_err = exc
+            continue
+
+    raise last_err
+
+
+
+
 @app.route("/soccer-grade/split-dataframe", methods=["POST"])
 def split_dataframe():
     try:
@@ -1155,6 +1184,44 @@ Batch Transcripts:
         model_options = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-2.5-flash']
         random.shuffle(model_options)
 
+   
+
+        def _generate_json_attempt(attempt: int) -> str:
+            attempt_prompt = (
+                prompt
+                if attempt == 0
+                else prompt + "\n\nReturn strictly valid JSON with key 'segments' and escape any internal quotes."
+            )
+            for idx, chosen_model in enumerate(model_options):
+                if attempt > 0 and idx == 0 and len(model_options) > 1:
+                    continue
+                try:
+                    print(f"Attempting model: {chosen_model} (attempt {attempt + 1})")
+                    resp = client2.models.generate_content(
+                        model=chosen_model,
+                        contents=attempt_prompt,
+                        config=types.GenerateContentConfig(
+                            response_mime_type="application/json",
+                            temperature=0.1,
+                        ),
+                    )
+                    text_val = getattr(resp, 'text', None)
+                    if text_val:
+                        return text_val
+                except Exception as model_err:
+                    print(f"Model {chosen_model} failed/unavailable: {model_err}")
+                    continue
+            return ""
+
+        rows = []
+        parsed_segments = []
+        try:
+            data_dict = _parse_llm_json_with_retry(_generate_json_attempt, max_attempts=2)
+            parsed_segments = data_dict.get("segments", [])
+        except Exception as parse_err:
+            print(f"JSON parsing error: {parse_err}")
+
+        
         response = None
         for chosen_model in model_options:
             try:
@@ -1540,126 +1607,121 @@ def generate_tactics():
         return jsonify({"status": "error", "message": "Unauthorized"}), 401
     if not API_KEY:
         return jsonify({"status": "error", "message": "Mistral API key missing."}), 500
-    
+
     req_body = request.get_json() or {}
     sport = req_body.get("sport") or cache.get('selected_sport') or "Soccer"
     format_type = req_body.get("format_type") or cache.get('selected_format') or "11v11"
     active_board_players = req_body.get("board_players", [])
-    
+
     cache.set('selected_sport', sport)
     cache.set('selected_format', format_type)
-    
+
     # --- Process Positions & Handle Duplicate Suffixes (_1, _2) ---
     sport_key = str(sport).strip().lower()
     position_context_str, board_summary_html = _build_board_position_context(
         sport_key, active_board_players
     )
-
     positions_count = _extract_positions_count(format_type)
-    
-    prompt_instruction = f"""Generate a JSON list of exactly {positions_count} positions for a {sport} team playing a {format_type} formation.{position_context_str} 
-Each item in the list must be an object with two keys: "Position" and "Description". 
-For the "Description" field, aggregate 5 different scout perspectives (Tactical Analyst, Elite Coach, Veteran Scout, Sports Scientist, and Data Modeler) into a single, cohesive block of text detailing sport and position characteristics, psychological traits, key technical skills, and where applicable, shared vs. differing traits for paired and multiple roles. Compliment the roles with offensive and defensive traits and skills.  
-Output ONLY a valid JSON array. Do not use crazy and weird punctuation like @ and *"""
-    
+
+    prompt_instruction = f"""Generate a JSON list of exactly {positions_count} positions for a {sport} team playing a {format_type} formation. {position_context_str} Each item in the list must be an object with two keys: "Position" and "Description". For the "Description" field, aggregate 5 different scout perspectives (Tactical Analyst, Elite Coach, Veteran Scout, Sports Scientist, and Data Modeler) into a single, cohesive block of text detailing sport and position characteristics, psychological traits, key technical skills, and where applicable, shared vs. differing traits for paired and multiple roles. Compliment the roles with offensive and defensive traits and skills. Output ONLY a valid JSON array. Do not use crazy and weird punctuation like @ and *"""
+
     headers = {
         "Authorization": f"Bearer {API_KEY}",
         "Content-Type": "application/json"
     }
-    payload = {
-        "model": "ministral-3b-2512",
-        "messages": [
-            {"role": "system", "content": "You are a lead sports data architect/general manager/coach combining multi-scout evaluations. Return ONLY a valid JSON array of objects with 'Position' and 'Description' keys. No markdown code blocks, no extra commentary. no weird characters like * or @"},
-            {"role": "user", "content": prompt_instruction}
-        ],
-        "temperature": 0.2
-    }
-    
-    api_response = None
-    for attempt in range(3):
-        try:
-            api_response = requests.post("https://api.mistral.ai/v1/chat/completions", headers=headers, json=payload, timeout=60)
-            if api_response.status_code == 429:
-                time.sleep(2 ** attempt)
-                continue
-            break
-        except Exception as e:
-            if attempt == 2:
-                return jsonify({"status": "error", "message": f"Pipeline failure: {str(e)}"}), 500
-            time.sleep(1 + attempt)
-            
-    if not api_response or api_response.status_code != 200:
-        err_msg = api_response.text if api_response else "No response received"
-        return jsonify({"status": "error", "message": f"Mistral API error: {err_msg}"}), 500
-        
-    try:
+
+    def _request_tactics_json_str(attempt: int) -> str:
+        messages = [
+            {
+                "role": "system",
+                "content": (
+                    "You are a lead sports data architect/general manager/coach combining multi-scout evaluations. "
+                    "Return ONLY a valid JSON array of objects with 'Position' and 'Description' keys. "
+                    "No markdown code blocks, no extra commentary, no weird characters like * or @."
+                    + (
+                        " CRITICAL: Your previous output failed JSON parsing. Escape any internal double quotes "
+                        "inside string values and output strictly valid JSON only."
+                        if attempt > 0
+                        else ""
+                    )
+                ),
+            },
+            {"role": "user", "content": prompt_instruction},
+        ]
+        payload = {
+            "model": "ministral-3b-2512",
+            "messages": messages,
+            "temperature": 0.2 if attempt == 0 else 0.05,
+        }
+
+        api_response = None
+        for req_attempt in range(3):
+            try:
+                api_response = requests.post(
+                    "https://api.mistral.ai/v1/chat/completions",
+                    headers=headers,
+                    json=payload,
+                    timeout=60,
+                )
+                if api_response.status_code == 429:
+                    time.sleep(2 ** req_attempt)
+                    continue
+                break
+            except Exception as e:
+                if req_attempt == 2:
+                    raise RuntimeError(f"Mistral request failed: {str(e)}") from e
+                time.sleep(1 + req_attempt)
+
+        if not api_response or api_response.status_code != 200:
+            err_msg = api_response.text if api_response else "No response received"
+            raise RuntimeError(f"Mistral API error: {err_msg}")
+
         data = api_response.json()
-        raw_content = data['choices'][0]['message']['content'].strip()
-        
+        raw_content = data["choices"][0]["message"]["content"].strip()
+
         if "```" in raw_content:
-            raw_content = re.sub(r"^```(?:json)?\s*", "", raw_content)
-            raw_content = re.sub(r"\s*```$", "", raw_content)
+            raw_content = re.sub(r"^```(?:json)?\s*", "", raw_content, flags=re.IGNORECASE | re.MULTILINE)
+            raw_content = re.sub(r"\s*```$", "", raw_content, flags=re.MULTILINE)
             raw_content = raw_content.strip()
-            
-        # Clean common JSON syntax errors
-        raw_content = re.sub(r',\s*([\]}])', r'\1', raw_content)
-        
-        try:
-            parsed_json = json.loads(raw_content)
-        except json.JSONDecodeError as jde:
-            # Fallback: Extract JSON array/object structure and repair common missing colons/quotes
-            match = re.search(r'(\[.*\]|\{.*\})', raw_content, re.DOTALL)
-            if match:
-                cleaned_match = match.group(1)
-                cleaned_match = re.sub(r',\s*([\]}])', r'\1', cleaned_match)
-                cleaned_match = re.sub(r'}\s*"', '},"', cleaned_match)
-                cleaned_match = re.sub(r'}\s*{', '},{', cleaned_match)
-                # Fix missing colons between property names and values if present
-                cleaned_match = re.sub(r'"\s+"', '","', cleaned_match)
-                try:
-                    parsed_json = json.loads(cleaned_match)
-                except Exception:
-                    # Last resort fallback: Convert single quotes to double quotes
-                    safe_match = re.sub(r'(?<![:,\s\[\{])"(?![,\]\}\s])', "'", cleaned_match)
-                    parsed_json = json.loads(safe_match)
-            else:
-                raise jde
-        
-        if isinstance(parsed_json, dict):
-            parsed_list = []
-            for k, v in parsed_json.items():
-                if isinstance(v, list):
-                    parsed_list.extend(v)
-                elif isinstance(v, dict):
-                    parsed_list.append(v)
-                else:
-                    parsed_list.append({"Position": k, "Description": str(v)})
-            if not parsed_list:
-                parsed_list = [parsed_json]
-        elif isinstance(parsed_json, list):
-            parsed_list = parsed_json
+
+        # Clean common JSON syntax errors (trailing commas before ] or })
+        raw_content = re.sub(r",\s*([\]}])", r"\1", raw_content)
+
+        # If the model returned a JSON list [...], wrap it in {"items": ...} so _parse_llm_json_with_retry parses a JSON object
+        if raw_content.lstrip().startswith("["):
+            start = raw_content.find("[")
+            end = raw_content.rfind("]")
+            list_candidate = raw_content[start:end + 1] if start != -1 and end != -1 and end > start else raw_content
+            try:
+                parsed_list = json.loads(list_candidate)
+                return json.dumps({"items": parsed_list})
+            except json.JSONDecodeError:
+                # Let _parse_llm_json_with_retry raise JSONDecodeError and trigger retry
+                return list_candidate
+
+        return raw_content
+
+    try:
+        parsed_obj = _parse_llm_json_with_retry(_request_tactics_json_str, max_attempts=2)
+        if isinstance(parsed_obj, dict) and "items" in parsed_obj:
+            parsed_json = parsed_obj["items"]
+        elif isinstance(parsed_obj, list):
+            parsed_json = parsed_obj
         else:
-            parsed_list = [{"Position": "Overview", "Description": str(parsed_json)}]
-            
-        df_output = pd.DataFrame(parsed_list)
-        if len(df_output.columns) >= 2:
-            df_output = df_output.iloc[:, :2]
-            df_output.columns = ['Position', 'Narrative Description Summary']
-            df_output['Narrative Description Summary'] = df_output['Narrative Description Summary'].apply(
-                lambda x: " ".join(str(v) for v in x) if isinstance(x, (list, dict)) else str(x)
-            )
-            
-        html_table = df_output.to_html(classes='table', index=False)
-        cache.set('cached_blueprint', html_table)
-        
+            parsed_json = [parsed_obj]
+
+        if not isinstance(parsed_json, list):
+            return jsonify({"status": "error", "message": "Model output was not a JSON array."}), 500
+
         return jsonify({
-            "status": "success", 
-            "html_payload": html_table,
-            "board_payload": board_summary_html
+            "status": "success",
+            "sport": sport,
+            "format_type": format_type,
+            "board_summary_html": board_summary_html,
+            "tactics": parsed_json,
         })
     except Exception as e:
-        print(f"generate_tactics parsing error: {str(e)}")
-        return jsonify({"status": "error", "message": f"Pipeline failure: {str(e)} "}), 500
+        return jsonify({"status": "error", "message": f"Pipeline failure: {str(e)}"}), 500
 
 
 
