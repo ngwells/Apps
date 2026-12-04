@@ -646,16 +646,16 @@ def get_saved_local_sessions(user_id):
     return grouped
 
 
+from sqlalchemy import text
+
 def _strict_mode_slug(mode_val: str) -> str:
-    """Strictly maps a stored mode_slug or mode_name to 'tryout', 'practice', or 'postgame'."""
     val = (mode_val or "").strip().lower()
-    if val in ("practice", "practice mode") or "practice" in val:
+    if "practice" in val:
         return "practice"
-    if val in ("postgame", "post game", "post-game", "post game mode") or "post" in val:
+    if "post" in val:
         return "postgame"
-    if val in ("tryout", "try out", "tryout mode") or "tryout" in val or "try out" in val:
-        return "tryout"
     return "tryout"
+
 
 @app.route("/api/sessions", methods=["GET"])
 def api_list_sessions():
@@ -667,31 +667,31 @@ def api_list_sessions():
     filter_slug = _strict_mode_slug(requested_mode) if requested_mode else None
 
     try:
-        with _get_db_conn() as conn:
-            with conn.cursor() as cur:
-                if filter_slug:
-                    cur.execute(
-                        f"""
-                        SELECT id, mode_slug, mode_name, session_name, record_count, created_at, updated_at
-                        FROM {SESSIONS_TABLE}
-                        WHERE user_id::text = %s
-                          AND LOWER(TRIM(COALESCE(mode_slug, ''))) = %s
-                        ORDER BY updated_at DESC NULLS LAST, id DESC
-                        """,
-                        (user_id, filter_slug),
-                    )
-                else:
-                    cur.execute(
-                        f"""
-                        SELECT id, mode_slug, mode_name, session_name, record_count, created_at, updated_at
-                        FROM {SESSIONS_TABLE}
-                        WHERE user_id::text = %s
-                        ORDER BY updated_at DESC NULLS LAST, id DESC
-                        """,
-                        (user_id,),
-                    )
-                rows = cur.fetchall()
+        if filter_slug:
+            sql = text(f"""
+                SELECT id, mode_slug, mode_name, session_name, record_count, updated_at
+                FROM {SESSIONS_TABLE}
+                WHERE user_id::text = :uid
+                  AND (
+                      LOWER(TRIM(COALESCE(mode_slug, ''))) = :mslug
+                      OR LOWER(TRIM(COALESCE(mode_name, ''))) LIKE :mlike
+                  )
+                ORDER BY updated_at DESC NULLS LAST, id DESC
+            """)
+            rows = db.session.execute(
+                sql,
+                {"uid": str(user_id), "mslug": filter_slug, "mlike": f"%{filter_slug}%"},
+            ).mappings().all()
+        else:
+            sql = text(f"""
+                SELECT id, mode_slug, mode_name, session_name, record_count, updated_at
+                FROM {SESSIONS_TABLE}
+                WHERE user_id::text = :uid
+                ORDER BY updated_at DESC NULLS LAST, id DESC
+            """)
+            rows = db.session.execute(sql, {"uid": str(user_id)}).mappings().all()
     except Exception as exc:
+        db.session.rollback()
         return jsonify({"error": "Failed to list sessions from database", "details": str(exc)}), 500
 
     grouped = {"tryout": [], "practice": [], "postgame": []}
@@ -700,7 +700,7 @@ def api_list_sessions():
         slug = _strict_mode_slug(str(raw_mode))
         if filter_slug and slug != filter_slug:
             continue
-        ts = row.get("updated_at") or row.get("created_at")
+        ts = row.get("updated_at")
         grouped[slug].append({
             "id": str(row["id"]),
             "name": row.get("session_name") or f"Session {row['id']}",
@@ -2418,38 +2418,35 @@ LANDING_PAGE_HTML = """
     };
 
     function escapeHtml(str) {
-        return String(str).replace(/[&<>"']/g, function (s) {
-            return ({
-                '&': '&',
-                '<': '<',
-                '>': '>',
-                '"': '"',
-                "'": '''
-            })[s];
-        });
+        return String(str)
+            .replace(/&/g, '&')
+            .replace(/</g, '<')
+            .replace(/>/g, '>')
+            .replace(/"/g, '"');
     }
 
     function renderModeList(slug) {
         const container = document.getElementById('sessions-' + slug);
         if (!container) return;
-        const list = (sessionsByMode[slug] || []).filter(function (item) {
-            const itemSlug = String(item.mode_slug || item.mode || '').toLowerCase();
-            if (slug === 'practice') return itemSlug.includes('practice');
-            if (slug === 'postgame') return itemSlug.includes('post');
-            return itemSlug.includes('tryout') || itemSlug.includes('try out') || itemSlug === 'tryout';
-        });
+        const list = sessionsByMode[slug] || [];
         if (!list.length) {
             container.innerHTML = '<div class="empty-sessions">' + MODE_EMPTY_LABELS[slug] + '</div>';
             return;
         }
         container.innerHTML = '<div class="session-list">' + list.map(function (item, idx) {
             return '<div class="session-row">' +
-                '<button type="button" class="session-name" onclick="loadSupabaseSession(\'' + slug + '\', ' + idx + ')">' + escapeHtml(item.name) + '</button>' +
+                '<button type="button" class="session-name" data-slug="' + slug + '" data-idx="' + idx + '">' + escapeHtml(item.name) + '</button>' +
                 '<div class="session-meta">' +
                 '<span class="session-pill">' + (item.recordCount || 0) + ' records</span>' +
-                '<button type="button" class="session-open-link" onclick="loadSupabaseSession(\'' + slug + '\', ' + idx + ')">Open Session →</button>' +
+                '<button type="button" class="session-open-link" data-slug="' + slug + '" data-idx="' + idx + '">Open Session →</button>' +
                 '</div></div>';
         }).join('') + '</div>';
+
+        container.querySelectorAll('[data-slug][data-idx]').forEach(function (btn) {
+            btn.addEventListener('click', function () {
+                loadSupabaseSession(btn.getAttribute('data-slug'), Number(btn.getAttribute('data-idx')));
+            });
+        });
     }
 
     async function refreshSessionsFromSupabase() {
@@ -2469,15 +2466,14 @@ LANDING_PAGE_HTML = """
                     }
                     return;
                 }
-                const list = (data && data.sessions && Array.isArray(data.sessions[slug]))
+                sessionsByMode[slug] = (data && data.sessions && Array.isArray(data.sessions[slug]))
                     ? data.sessions[slug]
                     : [];
-                sessionsByMode[slug] = list;
                 renderModeList(slug);
             } catch (err) {
                 console.error('Failed to load ' + slug + ' sessions:', err);
                 if (container) {
-                    container.innerHTML = '<div class="empty-sessions">' + MODE_EMPTY_LABELS[slug] + '</div>';
+                    container.innerHTML = '<div class="empty-sessions">Error: ' + escapeHtml(err.message || String(err)) + '</div>';
                 }
             }
         }));
@@ -2487,7 +2483,9 @@ LANDING_PAGE_HTML = """
         const item = (sessionsByMode[slug] || [])[idx];
         if (!item || !item.id) return;
         try {
-            const res = await fetch('/api/sessions/load/' + encodeURIComponent(item.id));
+            const res = await fetch('/api/sessions/load/' + encodeURIComponent(item.id), {
+                credentials: 'same-origin'
+            });
             const data = await res.json();
             if (res.ok && data.redirect) {
                 window.location.href = data.redirect;
@@ -2502,7 +2500,8 @@ LANDING_PAGE_HTML = """
     window.saveCurrentToModeFolder = async function (modeName, slug) {
         try {
             const expRes = await fetch('/export-session?format=json&mode=' + encodeURIComponent(slug), {
-                headers: { 'X-Requested-With': 'fetch' }
+                headers: { 'X-Requested-With': 'fetch' },
+                credentials: 'same-origin'
             });
             const expData = await expRes.json();
             if (!expRes.ok || !expData.bundle) {
@@ -2513,6 +2512,7 @@ LANDING_PAGE_HTML = """
             const saveRes = await fetch('/api/sessions/save', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
+                credentials: 'same-origin',
                 body: JSON.stringify({
                     mode_slug: slug,
                     mode: modeName,
