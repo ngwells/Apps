@@ -555,6 +555,7 @@ ALL_CACHE_KEYS = [
     "cached_raw",
     "cached_processed",
     "cached_uploaded",
+    "processed_raw_keys",
     "processed_was_overridden",
     "selected_sport",
     "selected_format",
@@ -1061,40 +1062,99 @@ class TranscriptSegment(BaseModel):
 class TranscriptLog(BaseModel):
     segments: list[TranscriptSegment] = Field(description="List of segmented text chunks extracted from the transcript with their evaluation scores.")
 
+
+
+
+def _raw_row_fingerprint(row) -> str:
+    """Creates a stable key for a raw transcript row so it is never processed twice."""
+    if isinstance(row, (list, tuple)) and len(row) >= 2:
+        ts = str(row[0] or "").strip()
+        txt = str(row[1] or "").strip()
+        return f"{ts}::{txt}"
+    if isinstance(row, dict):
+        ts = str(row.get("Timestamp") or row.get("timestamp") or row.get("time") or "").strip()
+        txt = str(row.get("Transcript") or row.get("text") or row.get("transcript") or "").strip()
+        return f"{ts}::{txt}"
+    return str(row).strip()
+
+
 @app.route("/soccer-grade/split-dataframe", methods=["POST"])
 def split_dataframe():
     try:
-        data = request.get_json()
+        data = request.get_json() or {}
         raw_rows = data.get("raw_rows", [])
         if not raw_rows:
             return jsonify({"status": "success", "processed_records": []})
-        
-        df_raw = pd.DataFrame(raw_rows)
+
+        existing_processed = cache.get("cached_processed") or []
+        seen_keys = set(cache.get("processed_raw_keys") or [])
+
+        # Backfill fingerprints/timestamps from already-processed records so loaded sessions don't re-process
+        processed_timestamps = {
+            str(p.get("Timestamp") or p.get("timestamp") or "").strip()
+            for p in existing_processed
+            if isinstance(p, dict) and (p.get("Timestamp") or p.get("timestamp"))
+        }
+        processed_texts = {
+            str(p.get("Transcript") or p.get("text") or p.get("transcript") or "").strip().lower()
+            for p in existing_processed
+            if isinstance(p, dict) and (p.get("Transcript") or p.get("text") or p.get("transcript"))
+        }
+
+        unprocessed_rows = []
+        for r in raw_rows:
+            fp = _raw_row_fingerprint(r)
+            if isinstance(r, (list, tuple)) and len(r) >= 2:
+                r_ts = str(r[0] or "").strip()
+                r_txt = str(r[1] or "").strip()
+            elif isinstance(r, dict):
+                r_ts = str(r.get("Timestamp") or r.get("timestamp") or r.get("time") or "").strip()
+                r_txt = str(r.get("Transcript") or r.get("text") or r.get("transcript") or "").strip()
+            else:
+                r_ts = ""
+                r_txt = str(r or "").strip()
+
+            already_done = (
+                fp in seen_keys
+                or (r_ts and r_ts in processed_timestamps)
+                or (r_txt and any(r_txt.lower() in pt or pt in r_txt.lower() for pt in processed_texts if len(pt) > 8))
+            )
+            if not already_done:
+                unprocessed_rows.append(r)
+
+        if not unprocessed_rows:
+            return jsonify({
+                "status": "success",
+                "processed_records": [],
+                "message": "No new unprocessed rows to process."
+            })
+
+        df_raw = pd.DataFrame(unprocessed_rows)
         if len(df_raw.columns) >= 2:
             df_raw.columns = ['Timestamp', 'Transcript']
         else:
             return jsonify({"status": "error", "message": "Invalid data format received."}), 400
-        
+
         # FIX: Join only the raw transcript text without prepending the timestamp string
         transcript_batch_str = "\n".join([str(row['Transcript']) for _, row in df_raw.iterrows()])
-        
+
         prompt = f"""
-        Analyze the following batch of transcript texts, break each down into natural segments/sentences, and for each segment:
-        1. Extract the raw segment text cleanly without keeping any redundant timestamps or metadata.
-           - the segment should have a subject (e.g., "Player 17", "Player 3", "Number 23")
-        2. Assign a score from 100 to 0 based on how well it evaluates a specific individual player's trait/characteristic:
-           - Score 51 to 100 by integers: Directly evaluates an individual player.
-           - Lower scores / 0: General instructions, noise, or multi-player sequences.
-           
-        Return a JSON object with a single key "segments" containing a list of objects, each with "text" (string) and "score" (integer).
-           
-        Batch Transcripts:
-        {transcript_batch_str}
-        """
-        
+Analyze the following batch of transcript texts, break each down into natural segments/sentences, and for each segment:
+1. Extract the raw segment text cleanly without keeping any redundant timestamps or metadata.
+   - the segment should have a subject (e.g., "Player 17", "Player 3", "Number 23")
+2. Assign a score from 100 to 0 based on how well it evaluates a specific individual player's trait/characteristic:
+   - Score 51 to 100 by integers: Directly evaluates an individual player.
+   - Lower scores / 0: General instructions, noise, or multi-player sequences.
+
+Return a JSON object with a single key "segments" containing a list of objects, each with "text" (string) and "score" (integer).
+
+Batch Transcripts:
+{transcript_batch_str}
+"""
+
         model_options = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-2.5-flash']
         random.shuffle(model_options)
-        
+
         response = None
         for chosen_model in model_options:
             try:
@@ -1112,10 +1172,9 @@ def split_dataframe():
             except Exception as model_err:
                 print(f"Model {chosen_model} failed/unavailable: {model_err}")
                 continue
-        
+
         rows = []
         parsed_segments = []
-        
         if getattr(response, 'text', None):
             try:
                 cleaned_text = response.text.strip()
@@ -1123,21 +1182,20 @@ def split_dataframe():
                     cleaned_text = cleaned_text[7:-3].strip()
                 elif cleaned_text.startswith("```"):
                     cleaned_text = cleaned_text[3:-3].strip()
-                    
                 data_dict = json.loads(cleaned_text)
                 parsed_segments = data_dict.get("segments", [])
             except Exception as parse_err:
                 print(f"JSON parsing error: {parse_err}")
 
         if parsed_segments:
-            first_row = raw_rows[0] if raw_rows else {}
+            first_row = unprocessed_rows[0] if unprocessed_rows else {}
             if isinstance(first_row, dict):
                 default_ts = first_row.get('Timestamp', '')
             elif isinstance(first_row, (list, tuple)) and len(first_row) > 0:
                 default_ts = str(first_row[0])
             else:
                 default_ts = str(first_row)
-                
+
             for seg in parsed_segments:
                 if isinstance(seg, dict):
                     seg_text = seg.get('text', '')
@@ -1145,34 +1203,24 @@ def split_dataframe():
                 else:
                     seg_text = getattr(seg, 'text', '')
                     seg_score = int(getattr(seg, 'score', 0))
-                    
                 rows.append({
                     "Timestamp": default_ts,
                     "Transcript": seg_text,
-                    "Score": seg_score
+                    "Score": max(0, min(100, seg_score)),
                 })
-        
-        if not rows:
-            for _, row in df_raw.iterrows():
-                rows.append({
-                    "Timestamp": row['Timestamp'],
-                    "Transcript": row['Transcript'],
-                    "Score": 0
-                })
-                
-        df_new = pd.DataFrame(rows)
-        new_records = df_new.to_dict(orient="records")
-        existing_processed = cache.get('cached_processed') or []
-        updated_processed = existing_processed + new_records
-        cache.set('cached_processed', updated_processed)
-        
-        gc.collect()
-        return jsonify({"status": "success", "processed_records": new_records})
+
+        for r in unprocessed_rows:
+            seen_keys.add(_raw_row_fingerprint(r))
+
+        cache.set("cached_processed", existing_processed + rows)
+        cache.set("processed_raw_keys", list(seen_keys))
+
+        return jsonify({
+            "status": "success",
+            "processed_records": rows,
+        })
+
     except Exception as e:
-        import traceback
-        traceback.print_exc()
-        print(f"Error in split_dataframe batch route: {e}")
-        gc.collect()
         return jsonify({"status": "error", "message": str(e)}), 500
 
 @app.route("/soccer-grade/process-audio", methods=["POST"])
@@ -2972,57 +3020,88 @@ function appendToSessionDOM(timestamp, transcript) {
     fetch('/soccer-grade/sync-raw', {method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ data: sessionRecords }) }); 
 } 
 
-let lastProcessedIndex = 0;
-
 processBtn.addEventListener('click', async () => {
-    if (sessionRecords.length === 0) return; 
-    
-    const newRawRows = sessionRecords.slice(lastProcessedIndex);
+    if (!Array.isArray(sessionRecords) || sessionRecords.length === 0) return;
+
+    const existingProcessed = Array.isArray(processedRecords) ? processedRecords : [];
+    const processedKeys = new Set(
+        existingProcessed.map(r => {
+            const ts = String((r && r.Timestamp) || '').trim();
+            const txt = String((r && r.Transcript) || '').trim().toLowerCase();
+            return `${ts}::${txt}`;
+        })
+    );
+    const processedTextsOnly = new Set(
+        existingProcessed
+            .map(r => String((r && r.Transcript) || '').trim().toLowerCase())
+            .filter(Boolean)
+    );
+
+    const newRawRows = sessionRecords.filter(r => {
+        const ts = String((r && r.Timestamp) || '').trim();
+        const txt = String((r && r.Transcript) || '').trim().toLowerCase();
+        const exactKey = `${ts}::${txt}`;
+        const alreadyProcessed = processedKeys.has(exactKey) || (txt && processedTextsOnly.has(txt));
+        return !alreadyProcessed;
+    });
+
     if (newRawRows.length === 0) {
         statusDiv.style.color = 'orange';
         statusDiv.innerText = "Status: No new raw rows to process!";
         return;
     }
 
-    statusDiv.innerText = `Status: Processing ${newRawRows.length} new transcript(s)...`; 
-    
+    processBtn.disabled = true;
+    statusDiv.style.color = '';
+    statusDiv.innerText = `Status: Processing ${newRawRows.length} new transcript(s)...`;
+
     try {
         const response = await fetch('/soccer-grade/split-dataframe', {
-            method: 'POST', 
-            headers: { 'Content-Type': 'application/json' }, 
-            body: JSON.stringify({ raw_rows: newRawRows.map(r => [r.Timestamp, r.Transcript]) }) 
-        }); 
-        const result = await response.json(); 
-        
-        if (result.status === 'success') {
-            const newlyProcessed = result.processed_records || [];
-            processedRecords = processedRecords.concat(newlyProcessed);
-            
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            credentials: 'same-origin',
+            body: JSON.stringify({
+                raw_rows: newRawRows.map(r => [r.Timestamp || '', r.Transcript || ''])
+            })
+        });
+
+        const result = await response.json();
+        if (response.ok && result.status === 'success') {
+            const newlyProcessed = Array.isArray(result.processed_records) ? result.processed_records : [];
+            processedRecords = existingProcessed.concat(newlyProcessed);
+
             newlyProcessed.forEach(row => {
-                const li = document.createElement('li'); 
-                li.className = 'history-item'; 
+                const li = document.createElement('li');
+                li.className = 'history-item';
                 li.innerHTML = `
-                    <span class="timestamp">[${row.Timestamp}]</span> 
-                    <span class="transcript-text">${row.Transcript}</span> 
-                    <span class="score-badge">Score: ${row.Score}</span>
-                `; 
-                processedList.appendChild(li); 
-            }); 
-            
-            lastProcessedIndex = sessionRecords.length;
-            
-            exportProcessedBtn.disabled = false; 
-            statusDiv.style.color = 'green'; 
-            statusDiv.innerText = "Status: New rows processed and appended!";         
+                    <span class="timestamp">[${row.Timestamp || ''}]</span>
+                    <span class="transcript-text">${row.Transcript || ''}</span>
+                    <span class="score-badge">Score: ${row.Score ?? 0}</span>
+                `;
+                processedList.appendChild(li);
+            });
+
+            if (newlyProcessed.length > 0) {
+                exportProcessedBtn.disabled = false;
+                statusDiv.style.color = 'green';
+                statusDiv.innerText = "Status: New rows processed and appended!";
+            } else {
+                statusDiv.style.color = 'orange';
+                statusDiv.innerText = "Status: No new unprocessed rows to process.";
+            }
         } else {
-            statusDiv.style.color = 'red'; 
-            statusDiv.innerText = "Error: " + (result.message || "Unknown error");
+            statusDiv.style.color = 'red';
+            statusDiv.innerText = "Status: " + ((result && result.message) || "Error processing rows.");
         }
     } catch (err) {
-        statusDiv.style.color = 'red'; 
-        statusDiv.innerText = "Server error during row processing."; 
-    } 
+        console.error("Error processing rows:", err);
+        statusDiv.style.color = 'red';
+        statusDiv.innerText = "Status: Request failed - " + (err && err.message ? err.message : String(err));
+    } finally {
+        processBtn.disabled = false;
+    }
 });
+
 
 async function downloadCSV(records, filename, isProcessed = false) {
     if (!records || records.length === 0) return;
