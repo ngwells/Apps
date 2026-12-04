@@ -3382,20 +3382,21 @@ LINEUP_PAGE_HTML = """<!DOCTYPE html>
         </div>
     </div>
     
-    <div class="btn-group"> 
-        <button type="button" id="execute-btn" class="btn-execute" onclick="runTacticalPrompt()">Execute Blueprint Generation</button> 
-        <button type="button" id="clear-btn" class="btn-clear-frame" onclick="clearBlueprintFrame()">Clear Frame</button> 
-    </div> 
-    <div class="loader" id="loading-spinner">Querying structural Mistral network matrix layers...</div> 
-    
-    <h3>2. Generated Dataframe Array</h3> 
-    <div class="llm-response-box table-wrap" id="response-anchor"> 
-        {% if blueprint_table %} 
-            {{ blueprint_table|safe }} 
-        {% else %} 
-            <span style="color:#999; font-style: italic;">No configuration structure generated yet.</span> 
-        {% endif %} 
-    </div> 
+    <div class="btn-group">
+    <button type="button" id="execute-btn" class="btn-execute" onclick="runTacticalPrompt()">Execute Blueprint Generation</button>
+    <button type="button" id="clear-btn" class="btn-clear-frame" onclick="clearBlueprintFrame()">Clear Frame</button>
+</div>
+<div class="loader" id="loading-spinner">Querying structural Mistral network matrix layers...</div>
+
+<h3>2. Generated Dataframe Array</h3>
+<div class="llm-response-box table-wrap" id="response-anchor" style="overflow-x: auto; padding: 16px; border-radius: 10px; border: 1px solid #e5e7eb; background: #fff;">
+    {% if blueprint_table %}
+        {{ blueprint_table|safe }}
+    {% else %}
+        <span style="color:#999; font-style: italic;">No configuration structure generated yet.</span>
+    {% endif %}
+</div>
+
 
     <!-- Separate Container for Extracted Board Positions Table -->
     <div id="board-positions-container" style="margin-top: 25px;">
@@ -4151,26 +4152,56 @@ function selectFormat(clickedButton, formatValue) {
     });
 }
 
+function applyResponsiveBlueprintStyles(el) {
+    const width = window.innerWidth || document.documentElement.clientWidth || 1024;
+    const isMobile = width < 640;
+    const isDesktop = width >= 1280;
+
+    el.style.whiteSpace = "pre-wrap";
+    el.style.overflowWrap = "anywhere";
+    el.style.wordBreak = "break-word";
+    el.style.maxWidth = "100%";
+    el.style.boxSizing = "border-box";
+    el.style.margin = "0";
+    el.style.fontFamily = isMobile ? "ui-monospace, SFMono-Regular, Menlo, monospace" : "inherit";
+    el.style.fontSize = isMobile ? "12px" : isDesktop ? "14px" : "13px";
+    el.style.lineHeight = isMobile ? "1.45" : isDesktop ? "1.6" : "1.5";
+    el.style.padding = isMobile ? "10px" : isDesktop ? "18px" : "14px";
+}
+
 function renderPreformattedText(container, text) {
     container.replaceChildren();
     const pre = document.createElement("pre");
-    pre.style.whiteSpace = "pre-wrap";
-    pre.style.margin = "0";
-    pre.style.fontFamily = "monospace";
-    pre.style.fontSize = "13px";
+    applyResponsiveBlueprintStyles(pre);
+    pre.style.fontFamily = "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
     pre.textContent = String(text ?? "");
     container.appendChild(pre);
+    container.dataset.blueprintMode = "pre";
+    container.dataset.blueprintText = String(text ?? "");
 }
 
 function renderStatusMessage(container, message, isError = false) {
     container.replaceChildren();
     const span = document.createElement("span");
+    applyResponsiveBlueprintStyles(span);
+    span.style.display = "block";
     span.style.fontStyle = isError ? "normal" : "italic";
-    span.style.fontWeight = isError ? "bold" : "normal";
+    span.style.fontWeight = isError ? "600" : "400";
     span.style.color = isError ? "var(--danger-color, #c0392b)" : "#666";
     span.textContent = String(message ?? "");
     container.appendChild(span);
+    container.dataset.blueprintMode = isError ? "error" : "status";
+    container.dataset.blueprintText = String(message ?? "");
 }
+
+window.addEventListener("resize", () => {
+    const responseAnchor = document.getElementById("response-anchor");
+    if (!responseAnchor) return;
+    const child = responseAnchor.firstElementChild;
+    if (child && (responseAnchor.dataset.blueprintMode === "pre" || responseAnchor.dataset.blueprintMode === "status")) {
+        applyResponsiveBlueprintStyles(child);
+    }
+});
 
 function getActiveBoardPlayers() {
     const activeSport = (typeof selectedSportName !== "undefined" && selectedSportName) || "soccer";
@@ -4251,8 +4282,6 @@ async function runTacticalPrompt() {
         if (runButton) runButton.disabled = false;
     }
 }
-
-
 
 function clearBlueprintFrame() {
     fetch('/create-lineup/clear-blueprint', { method: 'POST' })
