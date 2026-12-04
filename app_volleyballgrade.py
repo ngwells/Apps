@@ -645,40 +645,70 @@ def get_saved_local_sessions(user_id):
             continue
     return grouped
 
+
+def _strict_mode_slug(mode_val: str) -> str:
+    """Strictly maps a stored mode_slug or mode_name to 'tryout', 'practice', or 'postgame'."""
+    val = (mode_val or "").strip().lower()
+    if val in ("practice", "practice mode") or "practice" in val:
+        return "practice"
+    if val in ("postgame", "post game", "post-game", "post game mode") or "post" in val:
+        return "postgame"
+    if val in ("tryout", "try out", "tryout mode") or "tryout" in val or "try out" in val:
+        return "tryout"
+    return "tryout"
+
 @app.route("/api/sessions", methods=["GET"])
 def api_list_sessions():
     user_id = _current_user_id()
     if not user_id:
         return jsonify({"error": "Authentication required"}), 401
 
+    requested_mode = request.args.get("mode", "").strip().lower()
+    filter_slug = _strict_mode_slug(requested_mode) if requested_mode else None
+
     try:
         with _get_db_conn() as conn:
             with conn.cursor() as cur:
-                cur.execute(
-                    f"""
-                    SELECT id, mode_slug, mode_name, session_name, record_count, created_at, updated_at
-                    FROM {SESSIONS_TABLE}
-                    WHERE user_id::text = %s
-                    ORDER BY updated_at DESC
-                    """,
-                    (user_id,),
-                )
+                if filter_slug:
+                    cur.execute(
+                        f"""
+                        SELECT id, mode_slug, mode_name, session_name, record_count, created_at, updated_at
+                        FROM {SESSIONS_TABLE}
+                        WHERE user_id::text = %s
+                          AND LOWER(TRIM(COALESCE(mode_slug, ''))) = %s
+                        ORDER BY updated_at DESC NULLS LAST, id DESC
+                        """,
+                        (user_id, filter_slug),
+                    )
+                else:
+                    cur.execute(
+                        f"""
+                        SELECT id, mode_slug, mode_name, session_name, record_count, created_at, updated_at
+                        FROM {SESSIONS_TABLE}
+                        WHERE user_id::text = %s
+                        ORDER BY updated_at DESC NULLS LAST, id DESC
+                        """,
+                        (user_id,),
+                    )
                 rows = cur.fetchall()
     except Exception as exc:
         return jsonify({"error": "Failed to list sessions from database", "details": str(exc)}), 500
 
     grouped = {"tryout": [], "practice": [], "postgame": []}
     for row in rows:
-        slug = row.get("mode_slug")
-        if slug in grouped:
-            ts = row.get("updated_at") or row.get("created_at")
-            grouped[slug].append({
-                "id": str(row["id"]),
-                "name": row["session_name"],
-                "mode": row["mode_name"],
-                "recordCount": row.get("record_count", 0),
-                "savedAt": ts.isoformat() if hasattr(ts, "isoformat") else ts,
-            })
+        raw_mode = row.get("mode_slug") or row.get("mode_name") or ""
+        slug = _strict_mode_slug(str(raw_mode))
+        if filter_slug and slug != filter_slug:
+            continue
+        ts = row.get("updated_at") or row.get("created_at")
+        grouped[slug].append({
+            "id": str(row["id"]),
+            "name": row.get("session_name") or f"Session {row['id']}",
+            "mode": row.get("mode_name") or slug,
+            "mode_slug": slug,
+            "recordCount": row.get("record_count") or 0,
+            "savedAt": ts.isoformat() if hasattr(ts, "isoformat") else str(ts or ""),
+        })
 
     return jsonify({"sessions": grouped})
 
@@ -2399,39 +2429,58 @@ LANDING_PAGE_HTML = """
         });
     }
 
-    function renderModeLists() {
-        ['tryout', 'practice', 'postgame'].forEach(function (slug) {
-            const container = document.getElementById('sessions-' + slug);
-            if (!container) return;
-            const list = sessionsByMode[slug] || [];
-            if (!list.length) {
-                container.innerHTML = '<div class="empty-sessions">' + MODE_EMPTY_LABELS[slug] + '</div>';
-                return;
-            }
-            container.innerHTML = '<div class="session-list">' + list.map(function (item, idx) {
-                return '<div class="session-row">' +
-                    '<button type="button" class="session-name" onclick="loadSupabaseSession(\'' + slug + '\', ' + idx + ')">' + escapeHtml(item.name) + '</button>' +
-                    '<div class="session-meta">' +
-                    '<span class="session-pill">' + (item.recordCount || 0) + ' records</span>' +
-                    '<button type="button" class="session-open-link" onclick="loadSupabaseSession(\'' + slug + '\', ' + idx + ')">Open Session →</button>' +
-                    '</div></div>';
-            }).join('') + '</div>';
+    function renderModeList(slug) {
+        const container = document.getElementById('sessions-' + slug);
+        if (!container) return;
+        const list = (sessionsByMode[slug] || []).filter(function (item) {
+            const itemSlug = String(item.mode_slug || item.mode || '').toLowerCase();
+            if (slug === 'practice') return itemSlug.includes('practice');
+            if (slug === 'postgame') return itemSlug.includes('post');
+            return itemSlug.includes('tryout') || itemSlug.includes('try out') || itemSlug === 'tryout';
         });
+        if (!list.length) {
+            container.innerHTML = '<div class="empty-sessions">' + MODE_EMPTY_LABELS[slug] + '</div>';
+            return;
+        }
+        container.innerHTML = '<div class="session-list">' + list.map(function (item, idx) {
+            return '<div class="session-row">' +
+                '<button type="button" class="session-name" onclick="loadSupabaseSession(\'' + slug + '\', ' + idx + ')">' + escapeHtml(item.name) + '</button>' +
+                '<div class="session-meta">' +
+                '<span class="session-pill">' + (item.recordCount || 0) + ' records</span>' +
+                '<button type="button" class="session-open-link" onclick="loadSupabaseSession(\'' + slug + '\', ' + idx + ')">Open Session →</button>' +
+                '</div></div>';
+        }).join('') + '</div>';
     }
 
     async function refreshSessionsFromSupabase() {
-        try {
-            const res = await fetch('/api/sessions', { cache: 'no-store' });
-            const data = await res.json();
-            if (res.ok && data && data.sessions) {
-                sessionsByMode.tryout = Array.isArray(data.sessions.tryout) ? data.sessions.tryout : [];
-                sessionsByMode.practice = Array.isArray(data.sessions.practice) ? data.sessions.practice : [];
-                sessionsByMode.postgame = Array.isArray(data.sessions.postgame) ? data.sessions.postgame : [];
+        const modes = ['tryout', 'practice', 'postgame'];
+        await Promise.all(modes.map(async function (slug) {
+            const container = document.getElementById('sessions-' + slug);
+            try {
+                const res = await fetch('/api/sessions?mode=' + encodeURIComponent(slug), {
+                    cache: 'no-store',
+                    credentials: 'same-origin'
+                });
+                const data = await res.json();
+                if (!res.ok) {
+                    const msg = (data && (data.details || data.error)) || ('HTTP ' + res.status);
+                    if (container) {
+                        container.innerHTML = '<div class="empty-sessions">Error: ' + escapeHtml(msg) + '</div>';
+                    }
+                    return;
+                }
+                const list = (data && data.sessions && Array.isArray(data.sessions[slug]))
+                    ? data.sessions[slug]
+                    : [];
+                sessionsByMode[slug] = list;
+                renderModeList(slug);
+            } catch (err) {
+                console.error('Failed to load ' + slug + ' sessions:', err);
+                if (container) {
+                    container.innerHTML = '<div class="empty-sessions">' + MODE_EMPTY_LABELS[slug] + '</div>';
+                }
             }
-        } catch (err) {
-            console.error('Failed to load sessions from database:', err);
-        }
-        renderModeLists();
+        }));
     }
 
     window.loadSupabaseSession = async function (slug, idx) {
