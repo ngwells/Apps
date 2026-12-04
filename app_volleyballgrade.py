@@ -2291,6 +2291,7 @@ LANDING_PAGE_HTML = """
             <button type="button" class="step1-btn" onclick="createOrSelectWorkingDirectory()">
                 📁 Create or Select Working Directory
             </button>
+
         </div>
 
         <div class="modes-grid">
@@ -2335,15 +2336,14 @@ LANDING_PAGE_HTML = """
         </div>
     </div>
 
-   <script>
+<script>
+(function () {
     const WORKDIR_DB_NAME = 'EvalBricksWorkingDirDB';
     const WORKDIR_STORE_NAME = 'handles';
     const WORKDIR_HANDLE_KEY = 'activeEvalbricksDirHandle';
     const WORKDIR_META_KEY = 'evalbricks_working_dir_meta_v1';
     const SESSIONS_STORAGE_KEY = 'evalbricks_saved_sessions_v2';
     const TARGET_FOLDER_NAME = 'evalbricks';
-
-    const serverSessionsByMode = {{ saved_sessions | tojson | safe }} || { tryout: [], practice: [], postgame: [] };
 
     let workingDirHandle = null;
     let workingDirHasAccess = false;
@@ -2361,39 +2361,53 @@ LANDING_PAGE_HTML = """
     };
 
     function escapeHtml(str) {
-        return String(str).replace(/[&<>"']/g, s => ({
-            '&': '&', '<': '<', '>': '>', '"': '"', "'": '''
-        }[s]));
+        return String(str).replace(/[&<>"']/g, function (s) {
+            return ({
+                '&': '&',
+                '<': '<',
+                '>': '>',
+                '"': '"',
+                "'": '''
+            })[s];
+        });
     }
 
-    function classifyModeSlug(modeStr, filename = '') {
-        const combined = `${String(modeStr || '')} ${String(filename || '')}`.toLowerCase();
-        if (combined.includes('practice')) return 'practice';
-        if (combined.includes('post')) return 'postgame';
+    function classifyModeSlug(modeStr, filename) {
+        const combined = (String(modeStr || '') + ' ' + String(filename || '')).toLowerCase();
+        if (combined.indexOf('practice') !== -1) return 'practice';
+        if (combined.indexOf('post') !== -1) return 'postgame';
         return 'tryout';
     }
 
     function openWorkDirDB() {
-        return new Promise((resolve, reject) => {
-            const req = indexedDB.open(WORKDIR_DB_NAME, 1);
-            req.onupgradeneeded = () => {
+        return new Promise(function (resolve, reject) {
+            if (!window.indexedDB) {
+                reject(new Error('IndexedDB is not available in this browser context.'));
+                return;
+            }
+            const req = window.indexedDB.open(WORKDIR_DB_NAME, 1);
+            req.onupgradeneeded = function () {
                 if (!req.result.objectStoreNames.contains(WORKDIR_STORE_NAME)) {
                     req.result.createObjectStore(WORKDIR_STORE_NAME);
                 }
             };
-            req.onsuccess = () => resolve(req.result);
-            req.onerror = () => reject(req.error);
+            req.onsuccess = function () { resolve(req.result); };
+            req.onerror = function () { reject(req.error); };
         });
     }
 
     async function persistWorkingDirHandle(handle) {
-        const db = await openWorkDirDB();
-        const tx = db.transaction(WORKDIR_STORE_NAME, 'readwrite');
-        tx.objectStore(WORKDIR_STORE_NAME).put(handle, WORKDIR_HANDLE_KEY);
-        return new Promise((resolve, reject) => {
-            tx.oncomplete = () => resolve();
-            tx.onerror = () => reject(tx.error);
-        });
+        try {
+            const db = await openWorkDirDB();
+            const tx = db.transaction(WORKDIR_STORE_NAME, 'readwrite');
+            tx.objectStore(WORKDIR_STORE_NAME).put(handle, WORKDIR_HANDLE_KEY);
+            await new Promise(function (resolve, reject) {
+                tx.oncomplete = function () { resolve(); };
+                tx.onerror = function () { reject(tx.error); };
+            });
+        } catch (err) {
+            console.warn('Could not save folder handle to IndexedDB:', err);
+        }
     }
 
     async function getPersistedWorkingDirHandle() {
@@ -2401,47 +2415,49 @@ LANDING_PAGE_HTML = """
             const db = await openWorkDirDB();
             const tx = db.transaction(WORKDIR_STORE_NAME, 'readonly');
             const req = tx.objectStore(WORKDIR_STORE_NAME).get(WORKDIR_HANDLE_KEY);
-            return await new Promise((resolve) => {
-                req.onsuccess = () => resolve(req.result || null);
-                req.onerror = () => resolve(null);
+            return await new Promise(function (resolve) {
+                req.onsuccess = function () { resolve(req.result || null); };
+                req.onerror = function () { resolve(null); };
             });
-        } catch (e) {
+        } catch (err) {
             return null;
         }
     }
 
     async function ensureReadWritePermission(handle) {
         if (!handle) return false;
-        if (typeof handle.queryPermission === 'function') {
-            const q = await handle.queryPermission({ mode: 'readwrite' });
-            if (q === 'granted') return true;
-        }
-        if (typeof handle.requestPermission === 'function') {
-            const r = await handle.requestPermission({ mode: 'readwrite' });
-            return r === 'granted';
+        try {
+            if (typeof handle.queryPermission === 'function') {
+                const q = await handle.queryPermission({ mode: 'readwrite' });
+                if (q === 'granted') return true;
+            }
+            if (typeof handle.requestPermission === 'function') {
+                const r = await handle.requestPermission({ mode: 'readwrite' });
+                return r === 'granted';
+            }
+        } catch (err) {
+            console.warn('Permission check failed:', err);
+            return false;
         }
         return true;
     }
 
-    async function createOrSelectWorkingDirectory() {
+    window.createOrSelectWorkingDirectory = async function () {
         if (typeof window.showDirectoryPicker !== 'function') {
-            alert('Your browser does not support folder selection via the File System Access API. Please use a Chromium-based browser such as Google Chrome or Microsoft Edge over HTTPS.');
+            alert('Folder selection is not supported in this browser or context. Please use a Chromium browser such as Chrome or Edge over HTTPS.');
             return;
         }
 
         try {
-            const picked = await window.showDirectoryPicker({
-                mode: 'readwrite'
-            });
-
-            const isAlreadyEvalbricks = (picked.name || '').toLowerCase() === TARGET_FOLDER_NAME;
-            const targetHandle = isAlreadyEvalbricks
+            const picked = await window.showDirectoryPicker({ mode: 'readwrite' });
+            const isEvalbricks = (picked.name || '').toLowerCase() === TARGET_FOLDER_NAME;
+            const targetHandle = isEvalbricks
                 ? picked
                 : await picked.getDirectoryHandle(TARGET_FOLDER_NAME, { create: true });
 
             const granted = await ensureReadWritePermission(targetHandle);
             if (!granted) {
-                alert('Folder read/write permission is required so all saved files can be written to your working directory.');
+                alert('Read/write permission was not granted for the evalbricks folder.');
                 return;
             }
 
@@ -2449,105 +2465,91 @@ LANDING_PAGE_HTML = """
             workingDirHasAccess = true;
             await persistWorkingDirHandle(targetHandle);
 
-            const displayPath = isAlreadyEvalbricks
+            const displayPath = isEvalbricks
                 ? picked.name
-                : `${picked.name}/${TARGET_FOLDER_NAME}`;
+                : (picked.name + '/' + TARGET_FOLDER_NAME);
 
-            localStorage.setItem(WORKDIR_META_KEY, JSON.stringify({
-                folderName: targetHandle.name || TARGET_FOLDER_NAME,
-                displayPath,
-                updatedAt: new Date().toISOString()
-            }));
+            try {
+                localStorage.setItem(WORKDIR_META_KEY, JSON.stringify({
+                    folderName: targetHandle.name || TARGET_FOLDER_NAME,
+                    displayPath: displayPath,
+                    updatedAt: new Date().toISOString()
+                }));
+            } catch (e) {}
 
             await refreshAllModeSessions();
         } catch (err) {
             if (err && err.name !== 'AbortError') {
-                console.error('Working directory picker error:', err);
-                alert(`Could not select or create working directory: ${err.message || err}`);
+                console.error('createOrSelectWorkingDirectory failed:', err);
+                alert('Could not open folder picker: ' + (err.message || err));
             }
         }
-    }
+    };
 
-    async function reauthorizeSavedWorkingDir() {
+    window.reauthorizeSavedWorkingDir = async function () {
         if (!workingDirHandle) {
             workingDirHandle = await getPersistedWorkingDirHandle();
         }
         if (!workingDirHandle) {
-            await createOrSelectWorkingDirectory();
+            await window.createOrSelectWorkingDirectory();
             return;
         }
-
-        try {
-            const perm = await workingDirHandle.requestPermission({ mode: 'readwrite' });
-            workingDirHasAccess = (perm === 'granted');
-            if (workingDirHasAccess) {
-                await persistWorkingDirHandle(workingDirHandle);
-                await refreshAllModeSessions();
-            } else {
-                updateWorkingDirStatusBanner();
-            }
-        } catch (err) {
-            console.warn('Re-authorization error:', err);
-            updateWorkingDirStatusBanner();
+        const granted = await ensureReadWritePermission(workingDirHandle);
+        workingDirHasAccess = granted;
+        if (granted) {
+            await persistWorkingDirHandle(workingDirHandle);
         }
-    }
+        await refreshAllModeSessions();
+    };
 
     async function scanWorkingDirForSessions() {
         workingDirHasAccess = false;
-        if (!workingDirHandle) return;
+        if (!workingDirHandle || typeof workingDirHandle.entries !== 'function') return;
 
-        let perm = 'denied';
         try {
-            perm = await workingDirHandle.queryPermission({ mode: 'readwrite' });
-        } catch (e) {
-            console.warn('Could not query working directory permission:', e);
-            return;
-        }
-
-        if (perm !== 'granted') return;
-        workingDirHasAccess = true;
-
-        for await (const [name, entry] of workingDirHandle.entries()) {
-            if (entry.kind !== 'file' || !name.toLowerCase().endsWith('.json')) continue;
-            try {
-                const file = await entry.getFile();
-                const text = await file.text();
-                const data = JSON.parse(text);
-
-                const slug = classifyModeSlug(data && data.mode, name);
-                const looksLikeSession = Boolean(
-                    data && (
-                        data.app === 'evalbricks' ||
-                        Array.isArray(data.cached_raw) ||
-                        Array.isArray(data.cached_processed) ||
-                        typeof data.mode === 'string' ||
-                        name.toLowerCase().includes('evalbricks_') ||
-                        name.toLowerCase().includes('tryout') ||
-                        name.toLowerCase().includes('practice') ||
-                        name.toLowerCase().includes('postgame')
-                    )
-                );
-                if (!looksLikeSession) continue;
-
-                const exists = sessionsByMode[slug].some(item => item.name === name);
-                if (exists) continue;
-
-                const rawCount = Array.isArray(data.cached_raw) ? data.cached_raw.length : 0;
-                const procCount = Array.isArray(data.cached_processed) ? data.cached_processed.length : 0;
-                const recordsCount = Array.isArray(data.records)
-                    ? data.records.length
-                    : (Array.isArray(data.evaluations) ? data.evaluations.length : (procCount > 0 ? procCount : rawCount));
-
-                sessionsByMode[slug].push({
-                    name: name,
-                    mode: data.mode || (slug === 'practice' ? 'Practice Mode' : (slug === 'postgame' ? 'Post Game Mode' : 'TryOut Mode')),
-                    recordCount: recordsCount,
-                    lastModified: file.lastModified || 0,
-                    bundle: data
-                });
-            } catch (err) {
-                console.warn(`Skipped ${name} while scanning working directory:`, err);
+            if (typeof workingDirHandle.queryPermission === 'function') {
+                const perm = await workingDirHandle.queryPermission({ mode: 'readwrite' });
+                if (perm !== 'granted') return;
             }
+            workingDirHasAccess = true;
+
+            const iter = workingDirHandle.entries();
+            while (true) {
+                const next = await iter.next();
+                if (next.done) break;
+                const pair = next.value;
+                const name = pair[0];
+                const entry = pair[1];
+
+                if (!entry || entry.kind !== 'file' || !name.toLowerCase().endsWith('.json')) continue;
+
+                try {
+                    const file = await entry.getFile();
+                    const text = await file.text();
+                    const data = JSON.parse(text);
+                    const slug = classifyModeSlug(data && data.mode, name);
+
+                    if (sessionsByMode[slug].some(function (item) { return item.name === name; })) continue;
+
+                    const rawCount = Array.isArray(data && data.cached_raw) ? data.cached_raw.length : 0;
+                    const procCount = Array.isArray(data && data.cached_processed) ? data.cached_processed.length : 0;
+                    const recCount = Array.isArray(data && data.records)
+                        ? data.records.length
+                        : (Array.isArray(data && data.evaluations) ? data.evaluations.length : (procCount > 0 ? procCount : rawCount));
+
+                    sessionsByMode[slug].push({
+                        name: name,
+                        mode: (data && data.mode) || (slug === 'practice' ? 'Practice Mode' : (slug === 'postgame' ? 'Post Game Mode' : 'TryOut Mode')),
+                        recordCount: recCount,
+                        lastModified: file.lastModified || 0,
+                        bundle: data
+                    });
+                } catch (fileErr) {
+                    console.warn('Skipped session file ' + name + ':', fileErr);
+                }
+            }
+        } catch (err) {
+            console.warn('Error scanning working directory:', err);
         }
     }
 
@@ -2563,10 +2565,9 @@ LANDING_PAGE_HTML = """
             browserStore = JSON.parse(localStorage.getItem(SESSIONS_STORAGE_KEY) || '{"tryout":[],"practice":[],"postgame":[]}');
         } catch (e) {}
 
-        ['tryout', 'practice', 'postgame'].forEach(slug => {
-            const seen = new Set(sessionsByMode[slug].map(i => i.name));
-
-            (browserStore[slug] || []).forEach(item => {
+        ['tryout', 'practice', 'postgame'].forEach(function (slug) {
+            const seen = new Set(sessionsByMode[slug].map(function (i) { return i.name; }));
+            (browserStore[slug] || []).forEach(function (item) {
                 const name = item.name || item.filename;
                 if (!name || seen.has(name)) return;
                 seen.add(name);
@@ -2578,23 +2579,7 @@ LANDING_PAGE_HTML = """
                     bundle: item.bundle || null
                 });
             });
-
-            const srvList = Array.isArray(serverSessionsByMode) ? [] : (serverSessionsByMode[slug] || []);
-            srvList.forEach(srv => {
-                const name = srv.name || srv.filename;
-                if (!name || seen.has(name)) return;
-                seen.add(name);
-                sessionsByMode[slug].push({
-                    name: name,
-                    mode: srv.mode || slug,
-                    recordCount: srv.record_count || 0,
-                    lastModified: srv.saved_at ? Date.parse(srv.saved_at) : 0,
-                    serverFilename: srv.filename || null,
-                    bundle: null
-                });
-            });
-
-            sessionsByMode[slug].sort((a, b) => (b.lastModified || 0) - (a.lastModified || 0));
+            sessionsByMode[slug].sort(function (a, b) { return (b.lastModified || 0) - (a.lastModified || 0); });
         });
 
         updateWorkingDirStatusBanner();
@@ -2610,157 +2595,132 @@ LANDING_PAGE_HTML = """
             meta = JSON.parse(localStorage.getItem(WORKDIR_META_KEY) || 'null');
         } catch (e) {}
 
-        const totalSessions =
-            sessionsByMode.tryout.length +
-            sessionsByMode.practice.length +
-            sessionsByMode.postgame.length;
-
         const dirLabel = (meta && meta.displayPath) || (workingDirHandle && workingDirHandle.name) || TARGET_FOLDER_NAME;
+        const total = sessionsByMode.tryout.length + sessionsByMode.practice.length + sessionsByMode.postgame.length;
 
         if (workingDirHandle && workingDirHasAccess) {
-            statusEl.innerHTML =
-                `Active working directory: <strong>${escapeHtml(dirLabel)}</strong> — all saved files go here (${totalSessions} session(s) listed).`;
+            statusEl.innerHTML = 'Active working directory: <strong>' + escapeHtml(dirLabel) + '</strong> — all saved files go here (' + total + ' session(s) listed).';
         } else if (workingDirHandle || (meta && meta.displayPath)) {
-            statusEl.innerHTML =
-                `Retained working directory: <strong>${escapeHtml(dirLabel)}</strong>. ` +
-                `<button type="button" onclick="reauthorizeSavedWorkingDir()" style="margin-left:6px;background:#1e293b;color:#60a5fa;border:1px solid #3b82f6;border-radius:6px;padding:3px 9px;font-size:0.8rem;font-weight:600;cursor:pointer;">Allow Folder Access</button>`;
+            statusEl.innerHTML = 'Saved working directory: <strong>' + escapeHtml(dirLabel) + '</strong>. ' +
+                '<button type="button" onclick="reauthorizeSavedWorkingDir()" style="margin-left:6px;background:#1e293b;color:#60a5fa;border:1px solid #3b82f6;border-radius:6px;padding:3px 9px;font-size:0.8rem;font-weight:600;cursor:pointer;">Allow Folder Access</button>';
         } else {
-            statusEl.innerHTML =
-                `Ask for permission to create an <strong>${escapeHtml(TARGET_FOLDER_NAME)}</strong> folder if it does not exist or select an existing folder. All saved files will go there.`;
+            statusEl.innerHTML = 'Ask for permission to create an <strong>' + escapeHtml(TARGET_FOLDER_NAME) + '</strong> folder if it does not exist or select an existing folder. All saved files will go there.';
         }
     }
 
     function renderModeLists() {
-        ['tryout', 'practice', 'postgame'].forEach(slug => {
+        ['tryout', 'practice', 'postgame'].forEach(function (slug) {
             const container = document.getElementById('sessions-' + slug);
             if (!container) return;
             const list = sessionsByMode[slug] || [];
             if (!list.length) {
-                container.innerHTML = `<div class="empty-sessions">${MODE_EMPTY_LABELS[slug]}</div>`;
+                container.innerHTML = '<div class="empty-sessions">' + MODE_EMPTY_LABELS[slug] + '</div>';
                 return;
             }
-            container.innerHTML = '<div class="session-list">' + list.map((item, idx) => `
-                <div class="session-row">
-                    <button type="button" class="session-name" onclick="openModeSession('${slug}', ${idx})">${escapeHtml(item.name)}</button>
-                    <div class="session-meta">
-                        <span class="session-pill">${item.recordCount || 0} records</span>
-                        <button type="button" class="session-open-link" onclick="openModeSession('${slug}', ${idx})">Open Session →</button>
-                    </div>
-                </div>
-            `).join('') + '</div>';
+            container.innerHTML = '<div class="session-list">' + list.map(function (item, idx) {
+                return '<div class="session-row">' +
+                    '<button type="button" class="session-name" onclick="openModeSession(\'' + slug + '\', ' + idx + ')">' + escapeHtml(item.name) + '</button>' +
+                    '<div class="session-meta">' +
+                    '<span class="session-pill">' + (item.recordCount || 0) + ' records</span>' +
+                    '<button type="button" class="session-open-link" onclick="openModeSession(\'' + slug + '\', ' + idx + ')">Open Session →</button>' +
+                    '</div></div>';
+            }).join('') + '</div>';
         });
     }
 
-    async function openModeSession(slug, idx) {
+    window.openModeSession = async function (slug, idx) {
         const item = (sessionsByMode[slug] || [])[idx];
-        if (!item) return;
-
-        if (!item.bundle && item.serverFilename) {
-            window.location.href = `/open-session/${encodeURIComponent(item.serverFilename)}`;
-            return;
-        }
-
-        if (item.bundle) {
-            try {
-                const res = await fetch('/import-session', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ bundle: item.bundle, expected_mode: item.mode })
-                });
-                const data = await res.json();
-                if (res.ok && data.redirect) {
-                    window.location.href = data.redirect;
-                    return;
-                }
-                alert(data.error || 'Could not open session.');
-            } catch (err) {
-                alert('Error opening session: ' + err.message);
-            }
-        }
-    }
-
-    async function writeBundleToWorkingDirectory(slug, modeName, bundle, explicitFilename = null) {
-        if (!workingDirHandle) {
-            workingDirHandle = await getPersistedWorkingDirHandle();
-        }
-        if (!workingDirHandle) {
-            await createOrSelectWorkingDirectory();
-        }
-        if (!workingDirHandle) {
-            alert('Please complete Step 1: Create or Select a working directory before saving files.');
-            return false;
-        }
-
-        const granted = await ensureReadWritePermission(workingDirHandle);
-        if (!granted) {
-            alert('Permission was not granted for the working directory. File was not saved.');
-            return false;
-        }
-
-        const now = new Date();
-        const pad = n => String(n).padStart(2, '0');
-        const stamp = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}_${pad(now.getHours())}-${pad(now.getMinutes())}-${pad(now.getSeconds())}`;
-        const fileName = explicitFilename || `evalbricks_${slug}_${stamp}.json`;
-
-        bundle.mode = modeName;
-        bundle.mode_slug = slug;
-        bundle.session_name = fileName;
-        bundle.working_directory = workingDirHandle.name || TARGET_FOLDER_NAME;
-
-        const fileHandle = await workingDirHandle.getFileHandle(fileName, { create: true });
-        const writable = await fileHandle.createWritable();
-        await writable.write(JSON.stringify(bundle, null, 2));
-        await writable.close();
-        await persistWorkingDirHandle(workingDirHandle);
-
-        const store = JSON.parse(localStorage.getItem(SESSIONS_STORAGE_KEY) || '{"tryout":[],"practice":[],"postgame":[]}');
-        if (!store[slug]) store[slug] = [];
-        const rawCount = Array.isArray(bundle.cached_raw) ? bundle.cached_raw.length : 0;
-        const procCount = Array.isArray(bundle.cached_processed) ? bundle.cached_processed.length : 0;
-
-        store[slug] = store[slug].filter(item => item.name !== fileName);
-        store[slug].unshift({
-            name: fileName,
-            mode: modeName,
-            recordCount: procCount > 0 ? procCount : rawCount,
-            savedAt: bundle.saved_at || new Date().toISOString(),
-            bundle: bundle
-        });
-        localStorage.setItem(SESSIONS_STORAGE_KEY, JSON.stringify(store));
-
-        await refreshAllModeSessions();
-        return true;
-    }
-
-    async function saveCurrentToModeFolder(modeName, slug) {
+        if (!item || !item.bundle) return;
         try {
-            const res = await fetch(`/export-session?format=json&mode=${encodeURIComponent(slug)}`, {
+            const res = await fetch('/import-session', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ bundle: item.bundle, expected_mode: item.mode })
+            });
+            const data = await res.json();
+            if (res.ok && data.redirect) {
+                window.location.href = data.redirect;
+            } else {
+                alert((data && data.error) || 'Could not open session.');
+            }
+        } catch (err) {
+            alert('Error opening session: ' + (err.message || err));
+        }
+    };
+
+    window.saveCurrentToModeFolder = async function (modeName, slug) {
+        try {
+            if (!workingDirHandle) {
+                workingDirHandle = await getPersistedWorkingDirHandle();
+            }
+            if (!workingDirHandle) {
+                await window.createOrSelectWorkingDirectory();
+            }
+            if (!workingDirHandle) return;
+
+            const granted = await ensureReadWritePermission(workingDirHandle);
+            if (!granted) {
+                alert('Folder read/write permission is required to save files.');
+                return;
+            }
+
+            const res = await fetch('/export-session?format=json&mode=' + encodeURIComponent(slug), {
                 headers: { 'X-Requested-With': 'fetch' }
             });
             const payload = await res.json();
             if (!res.ok || !payload.bundle) {
-                alert(payload.error || 'Could not export current session.');
+                alert((payload && payload.error) || 'Could not export session.');
                 return;
             }
-            await writeBundleToWorkingDirectory(slug, modeName, payload.bundle, payload.filename || null);
-        } catch (err) {
-            alert('Failed to save session to working directory: ' + err.message);
-        }
-    }
 
-    window.saveSessionToWorkingDir = async function(modeName, slug, bundle, filename = null) {
-        return await writeBundleToWorkingDirectory(slug, modeName, bundle, filename);
+            const now = new Date();
+            const pad = function (n) { return String(n).padStart(2, '0'); };
+            const stamp = now.getFullYear() + '-' + pad(now.getMonth() + 1) + '-' + pad(now.getDate()) + '_' +
+                pad(now.getHours()) + '-' + pad(now.getMinutes()) + '-' + pad(now.getSeconds());
+            const fileName = payload.filename || ('evalbricks_' + slug + '_' + stamp + '.json');
+
+            payload.bundle.mode = modeName;
+            payload.bundle.mode_slug = slug;
+            payload.bundle.session_name = fileName;
+
+            const fileHandle = await workingDirHandle.getFileHandle(fileName, { create: true });
+            const writable = await fileHandle.createWritable();
+            await writable.write(JSON.stringify(payload.bundle, null, 2));
+            await writable.close();
+            await persistWorkingDirHandle(workingDirHandle);
+
+            const store = JSON.parse(localStorage.getItem(SESSIONS_STORAGE_KEY) || '{"tryout":[],"practice":[],"postgame":[]}');
+            if (!store[slug]) store[slug] = [];
+            const rawCount = Array.isArray(payload.bundle.cached_raw) ? payload.bundle.cached_raw.length : 0;
+            const procCount = Array.isArray(payload.bundle.cached_processed) ? payload.bundle.cached_processed.length : 0;
+            store[slug] = store[slug].filter(function (i) { return i.name !== fileName; });
+            store[slug].unshift({
+                name: fileName,
+                mode: modeName,
+                recordCount: procCount > 0 ? procCount : rawCount,
+                savedAt: payload.bundle.saved_at || new Date().toISOString(),
+                bundle: payload.bundle
+            });
+            localStorage.setItem(SESSIONS_STORAGE_KEY, JSON.stringify(store));
+
+            await refreshAllModeSessions();
+        } catch (err) {
+            alert('Error saving session: ' + (err.message || err));
+        }
     };
 
-    window.addEventListener('DOMContentLoaded', async () => {
-        const savedHandle = await getPersistedWorkingDirHandle();
-        if (savedHandle) {
-            workingDirHandle = savedHandle;
-        }
+    async function initEvalbricksWorkingDir() {
+        workingDirHandle = await getPersistedWorkingDirHandle();
         await refreshAllModeSessions();
-    });
-</script>
+    }
 
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', initEvalbricksWorkingDir);
+    } else {
+        initEvalbricksWorkingDir();
+    }
+})();
+</script>
 
 
 </body>
