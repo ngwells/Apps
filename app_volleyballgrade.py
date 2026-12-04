@@ -4152,54 +4152,177 @@ function selectFormat(clickedButton, formatValue) {
     });
 }
 
-function applyResponsiveBlueprintStyles(el) {
+function applyResponsiveTableStyles(table, container) {
     const width = window.innerWidth || document.documentElement.clientWidth || 1024;
     const isMobile = width < 640;
     const isDesktop = width >= 1280;
 
-    el.style.whiteSpace = "pre-wrap";
-    el.style.overflowWrap = "anywhere";
-    el.style.wordBreak = "break-word";
-    el.style.maxWidth = "100%";
-    el.style.boxSizing = "border-box";
-    el.style.margin = "0";
-    el.style.fontFamily = isMobile ? "ui-monospace, SFMono-Regular, Menlo, monospace" : "inherit";
-    el.style.fontSize = isMobile ? "12px" : isDesktop ? "14px" : "13px";
-    el.style.lineHeight = isMobile ? "1.45" : isDesktop ? "1.6" : "1.5";
-    el.style.padding = isMobile ? "10px" : isDesktop ? "18px" : "14px";
+    if (container) {
+        container.style.overflowX = "auto";
+        container.style.padding = isMobile ? "10px" : isDesktop ? "18px" : "14px";
+        container.style.borderRadius = "10px";
+        container.style.border = "1px solid #e5e7eb";
+        container.style.background = "#fff";
+    }
+
+    if (!table) return;
+    table.style.width = "100%";
+    table.style.minWidth = isMobile ? "100%" : "680px";
+    table.style.borderCollapse = "collapse";
+    table.style.tableLayout = isMobile ? "fixed" : "auto";
+
+    const fontSize = isMobile ? "12px" : isDesktop ? "14px" : "13px";
+    const cellPad = isMobile ? "10px 10px" : isDesktop ? "14px 18px" : "12px 14px";
+
+    table.querySelectorAll("th, td").forEach((cell, idx) => {
+        cell.style.fontSize = fontSize;
+        cell.style.padding = cellPad;
+        cell.style.lineHeight = isMobile ? "1.45" : "1.55";
+        cell.style.textAlign = "left";
+        cell.style.verticalAlign = "top";
+        cell.style.overflowWrap = "anywhere";
+        cell.style.wordBreak = "break-word";
+        cell.style.whiteSpace = "normal";
+
+        const isFirstCol = cell.cellIndex === 0;
+        if (isFirstCol) {
+            cell.style.width = isMobile ? "34%" : "26%";
+            cell.style.minWidth = isMobile ? "0" : "190px";
+            if (cell.tagName === "TD") {
+                cell.style.fontWeight = "500";
+                cell.style.color = "#1f2937";
+            }
+        } else if (cell.tagName === "TD") {
+            cell.style.color = "#4b5563";
+        }
+
+        if (idx === 0 && isMobile) {
+            table.style.minWidth = "0";
+        }
+    });
 }
 
-function renderPreformattedText(container, text) {
-    container.replaceChildren();
-    const pre = document.createElement("pre");
-    applyResponsiveBlueprintStyles(pre);
-    pre.style.fontFamily = "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
-    pre.textContent = String(text ?? "");
-    container.appendChild(pre);
-    container.dataset.blueprintMode = "pre";
-    container.dataset.blueprintText = String(text ?? "");
+function normalizeTacticRow(row) {
+    if (!row || typeof row !== "object") {
+        return {
+            Position: "",
+            "Narrative Description Summary": "",
+        };
+    }
+
+    const positionVal = row.Position ?? row.position ?? row.role ?? "";
+    const summaryVal =
+        row["Narrative Description Summary"] ??
+        row.Description ??
+        row.description ??
+        row.summary ??
+        "";
+
+    return {
+        Position: positionVal === null || positionVal === undefined ? "" : String(positionVal),
+        "Narrative Description Summary":
+            summaryVal === null || summaryVal === undefined
+                ? ""
+                : typeof summaryVal === "object"
+                    ? JSON.stringify(summaryVal)
+                    : String(summaryVal),
+    };
 }
 
-function renderStatusMessage(container, message, isError = false) {
+function renderBlueprintStatus(container, message, isError = false) {
     container.replaceChildren();
     const span = document.createElement("span");
-    applyResponsiveBlueprintStyles(span);
     span.style.display = "block";
+    span.style.padding = "12px";
     span.style.fontStyle = isError ? "normal" : "italic";
     span.style.fontWeight = isError ? "600" : "400";
-    span.style.color = isError ? "var(--danger-color, #c0392b)" : "#666";
+    span.style.color = isError ? "#c0392b" : "#666";
     span.textContent = String(message ?? "");
     container.appendChild(span);
-    container.dataset.blueprintMode = isError ? "error" : "status";
-    container.dataset.blueprintText = String(message ?? "");
+}
+
+function renderTacticsTable(container, tacticsList) {
+    container.replaceChildren();
+
+    if (!Array.isArray(tacticsList) || tacticsList.length === 0) {
+        renderBlueprintStatus(container, "No configuration structure generated.", false);
+        return;
+    }
+
+    const normalizedRows = tacticsList.map(normalizeTacticRow);
+    const columns = ["Position", "Narrative Description Summary"];
+
+    tacticsList.forEach((rawRow) => {
+        if (rawRow && typeof rawRow === "object") {
+            Object.keys(rawRow).forEach((key) => {
+                if (
+                    key !== "Position" &&
+                    key !== "position" &&
+                    key !== "role" &&
+                    key !== "Narrative Description Summary" &&
+                    key !== "Description" &&
+                    key !== "description" &&
+                    key !== "summary" &&
+                    !columns.includes(key)
+                ) {
+                    columns.push(key);
+                }
+            });
+        }
+    });
+
+    const table = document.createElement("table");
+    table.className = "data-table blueprint-table";
+
+    const thead = document.createElement("thead");
+    const headerRow = document.createElement("tr");
+    columns.forEach((col) => {
+        const th = document.createElement("th");
+        th.textContent = col;
+        th.style.fontWeight = "600";
+        th.style.color = "#111827";
+        th.style.borderBottom = "1px solid #e5e7eb";
+        headerRow.appendChild(th);
+    });
+    thead.appendChild(headerRow);
+    table.appendChild(thead);
+
+    const tbody = document.createElement("tbody");
+    normalizedRows.forEach((normRow, rowIdx) => {
+        const rawRow = tacticsList[rowIdx] || {};
+        const tr = document.createElement("tr");
+        if (rowIdx < normalizedRows.length - 1) {
+            tr.style.borderBottom = "1px solid #f1f5f9";
+        }
+
+        columns.forEach((col) => {
+            const td = document.createElement("td");
+            const val =
+                col === "Position" || col === "Narrative Description Summary"
+                    ? normRow[col]
+                    : rawRow[col] === null || rawRow[col] === undefined
+                        ? ""
+                        : typeof rawRow[col] === "object"
+                            ? JSON.stringify(rawRow[col])
+                            : String(rawRow[col]);
+            td.textContent = val;
+            tr.appendChild(td);
+        });
+
+        tbody.appendChild(tr);
+    });
+
+    table.appendChild(tbody);
+    container.appendChild(table);
+    applyResponsiveTableStyles(table, container);
 }
 
 window.addEventListener("resize", () => {
     const responseAnchor = document.getElementById("response-anchor");
     if (!responseAnchor) return;
-    const child = responseAnchor.firstElementChild;
-    if (child && (responseAnchor.dataset.blueprintMode === "pre" || responseAnchor.dataset.blueprintMode === "status")) {
-        applyResponsiveBlueprintStyles(child);
+    const table = responseAnchor.querySelector("table.blueprint-table");
+    if (table) {
+        applyResponsiveTableStyles(table, responseAnchor);
     }
 });
 
@@ -4232,7 +4355,7 @@ async function runTacticalPrompt() {
     if (runButton) runButton.disabled = true;
     if (spinner) spinner.style.display = "block";
     if (responseAnchor) {
-        renderStatusMessage(responseAnchor, "Generating blueprint dataframe...", false);
+        renderBlueprintStatus(responseAnchor, "Generating blueprint dataframe...", false);
     }
 
     const boardPlayersPayload = getActiveBoardPlayers();
@@ -4254,7 +4377,7 @@ async function runTacticalPrompt() {
         if (!response.ok || !data || data.status !== "success") {
             const errMsg = (data && data.message) || `Request failed (${response.status})`;
             if (responseAnchor) {
-                renderStatusMessage(responseAnchor, `Error: ${errMsg}`, true);
+                renderBlueprintStatus(responseAnchor, `Error: ${errMsg}`, true);
             }
             return;
         }
@@ -4263,26 +4386,20 @@ async function runTacticalPrompt() {
             boardPositionsCell.innerHTML = data.board_summary_html;
         }
 
-        const tacticsList = Array.isArray(data.tactics) ? data.tactics : [];
         if (responseAnchor) {
-            if (tacticsList.length > 0) {
-                renderPreformattedText(responseAnchor, JSON.stringify(tacticsList, null, 2));
-            } else {
-                renderStatusMessage(responseAnchor, "No generated tactics returned.", false);
-            }
+            renderTacticsTable(responseAnchor, data.tactics);
         }
     } catch (err) {
         console.error("Error running tactical prompt:", err);
         if (responseAnchor) {
             const msg = err && err.message ? err.message : String(err);
-            renderStatusMessage(responseAnchor, `Error: ${msg}`, true);
+            renderBlueprintStatus(responseAnchor, `Error: ${msg}`, true);
         }
     } finally {
         if (spinner) spinner.style.display = "none";
         if (runButton) runButton.disabled = false;
     }
 }
-
 function clearBlueprintFrame() {
     fetch('/create-lineup/clear-blueprint', { method: 'POST' })
     .then(res => res.json())
