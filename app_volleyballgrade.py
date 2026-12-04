@@ -1,9 +1,21 @@
-import datetime, io, json, math, os, re, base64, random, secrets, hashlib
+import datetime
+from datetime import datetime as dt, timezone
+import io
+import json
+import math
+import os
+import re
+import base64
+import random
+import secrets
+import hashlib
 from flask import Flask, jsonify, request, render_template_string, session, redirect, url_for, send_file
 from flask_caching import Cache
 from mistralai.client import Mistral
 import numpy as np
 import pandas as pd
+import psycopg
+from psycopg.rows import dict_row
 import requests
 from sklearn.metrics.pairwise import cosine_similarity
 from wordcloud import WordCloud, STOPWORDS
@@ -14,7 +26,7 @@ from pydantic import BaseModel, Field
 from google import genai
 from google.genai import types
 import plotly.graph_objects as go
-import plotly.express as pxEvalbrin
+import plotly.express as px
 import gc
 
 # Google Gmail API imports
@@ -33,11 +45,16 @@ app.config["CACHE_DEFAULT_TIMEOUT"] = 3600
 cache = Cache(app)
 app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE='Lax')
 
-db_url = os.environ.get("DATABASE_URL")
+DATABASE_URL = os.environ.get("DATABASE_URL", "")
+SESSIONS_TABLE = "public.user_sessions"
+USERS_TABLE = 'public."user"'
+REMEMBER_TOKENS_TABLE = "public.remember_tokens"
+
+db_url = DATABASE_URL
 if db_url:
     if db_url.startswith("postgres://"):
         db_url = db_url.replace("postgres://", "postgresql://", 1)
-    
+
     if "sslmode" not in db_url:
         separator = "&" if "?" in db_url else "?"
         db_url = f"{db_url}{separator}sslmode=require"
@@ -369,6 +386,82 @@ def reset_password():
 
 # --- Protected Routes ---
 
+def _get_db_conn():
+    if not DATABASE_URL:
+        raise RuntimeError("DATABASE_URL is not set in environment variables.")
+    return psycopg.connect(DATABASE_URL, row_factory=dict_row)
+
+
+def _current_user_id():
+    for key in ("user_id", "twofa_user_id", "auth_user_id", "logged_in_user_id"):
+        val = session.get(key)
+        if val is not None and str(val).strip():
+            return str(val).strip()
+
+    email_val = None
+    for key in ("user_email", "email", "twofa_email", "authenticated_email"):
+        val = session.get(key)
+        if val and str(val).strip():
+            email_val = str(val).strip()
+            break
+
+    remember_cookie = None
+    for cookie_name in ("remember_token", "remember_me", "auth_remember_token"):
+        c_val = request.cookies.get(cookie_name)
+        if c_val and str(c_val).strip():
+            remember_cookie = str(c_val).strip()
+            break
+
+    try:
+        with _get_db_conn() as conn:
+            with conn.cursor() as cur:
+                if email_val:
+                    cur.execute(
+                        f"SELECT id FROM {USERS_TABLE} WHERE LOWER(email) = LOWER(%s) LIMIT 1",
+                        (email_val,),
+                    )
+                    row = cur.fetchone()
+                    if row and row.get("id") is not None:
+                        return str(row["id"])
+
+                if remember_cookie:
+                    token_hash = hashlib.sha256(remember_cookie.encode("utf-8")).hexdigest()
+                    cur.execute(
+                        f"""
+                        SELECT user_id
+                        FROM {REMEMBER_TOKENS_TABLE}
+                        WHERE token_hash = %s AND expires_at > NOW()
+                        LIMIT 1
+                        """,
+                        (token_hash,),
+                    )
+                    tok_row = cur.fetchone()
+                    if tok_row and tok_row.get("user_id") is not None:
+                        return str(tok_row["user_id"])
+    except Exception:
+        pass
+
+    return None
+
+
+def _mode_redirect_url(mode_slug: str) -> str:
+    return {
+        "tryout": "/tryout-mode",
+        "practice": "/practice-mode",
+        "postgame": "/postgame-mode",
+    }.get(mode_slug, "/tryout-mode")
+
+
+def _extract_record_count(bundle: dict) -> int:
+    if not isinstance(bundle, dict):
+        return 0
+    for key in ("cached_processed", "cached_raw", "records", "evaluations"):
+        val = bundle.get(key)
+        if isinstance(val, list) and len(val) > 0:
+            return len(val)
+    return 0
+
+
 def _classify_mode_slug(mode_text: str, filename: str = "") -> str:
     combined = f"{mode_text or ''} {filename or ''}".lower()
     if "practice" in combined:
@@ -551,6 +644,161 @@ def get_saved_local_sessions(user_id):
         except Exception:
             continue
     return grouped
+
+@app.route("/api/sessions", methods=["GET"])
+def api_list_sessions():
+    user_id = _current_user_id()
+    if not user_id:
+        return jsonify({"error": "Authentication required"}), 401
+
+    try:
+        with _get_db_conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    f"""
+                    SELECT id, mode_slug, mode_name, session_name, record_count, created_at, updated_at
+                    FROM {SESSIONS_TABLE}
+                    WHERE user_id::text = %s
+                    ORDER BY updated_at DESC
+                    """,
+                    (user_id,),
+                )
+                rows = cur.fetchall()
+    except Exception as exc:
+        return jsonify({"error": "Failed to list sessions from database", "details": str(exc)}), 500
+
+    grouped = {"tryout": [], "practice": [], "postgame": []}
+    for row in rows:
+        slug = row.get("mode_slug")
+        if slug in grouped:
+            ts = row.get("updated_at") or row.get("created_at")
+            grouped[slug].append({
+                "id": str(row["id"]),
+                "name": row["session_name"],
+                "mode": row["mode_name"],
+                "recordCount": row.get("record_count", 0),
+                "savedAt": ts.isoformat() if hasattr(ts, "isoformat") else ts,
+            })
+
+    return jsonify({"sessions": grouped})
+
+
+@app.route("/api/sessions/save", methods=["POST"])
+def api_save_session():
+    user_id = _current_user_id()
+    if not user_id:
+        return jsonify({"error": "Authentication required"}), 401
+
+    payload = request.get_json(silent=True) or {}
+    raw_mode = str(payload.get("mode_slug") or payload.get("mode") or "tryout").lower()
+    if "practice" in raw_mode:
+        mode_slug, mode_name = "practice", "Practice Mode"
+    elif "post" in raw_mode:
+        mode_slug, mode_name = "postgame", "Post Game Mode"
+    else:
+        mode_slug, mode_name = "tryout", "TryOut Mode"
+
+    bundle = payload.get("bundle")
+    if not isinstance(bundle, dict):
+        return jsonify({"error": "Missing JSON session bundle"}), 400
+
+    stamp = dt.now(timezone.utc).strftime("%Y-%m-%d_%H-%M-%S")
+    session_name = payload.get("session_name") or f"evalbricks_{mode_slug}_{stamp}.json"
+    record_count = _extract_record_count(bundle)
+    now_dt = dt.now(timezone.utc)
+
+    try:
+        with _get_db_conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    f"""
+                    INSERT INTO {SESSIONS_TABLE} (
+                        user_id, mode_slug, mode_name, session_name, record_count, bundle, updated_at
+                    )
+                    VALUES (%s, %s, %s, %s, %s, %s::jsonb, %s)
+                    ON CONFLICT (user_id, mode_slug, session_name)
+                    DO UPDATE SET
+                        mode_name = EXCLUDED.mode_name,
+                        record_count = EXCLUDED.record_count,
+                        bundle = EXCLUDED.bundle,
+                        updated_at = EXCLUDED.updated_at
+                    RETURNING id, session_name, mode_name, record_count, updated_at
+                    """,
+                    (
+                        user_id,
+                        mode_slug,
+                        mode_name,
+                        session_name,
+                        record_count,
+                        json.dumps(bundle),
+                        now_dt,
+                    ),
+                )
+                saved = cur.fetchone()
+    except Exception as exc:
+        return jsonify({"error": "Failed to save session to database", "details": str(exc)}), 500
+
+    updated = saved.get("updated_at") if saved else now_dt
+    return jsonify({
+        "ok": True,
+        "session": {
+            "id": str(saved["id"]) if saved and saved.get("id") is not None else None,
+            "name": session_name,
+            "mode": mode_name,
+            "recordCount": record_count,
+            "savedAt": updated.isoformat() if hasattr(updated, "isoformat") else str(updated),
+        },
+    })
+
+
+@app.route("/api/sessions/load/<session_id>", methods=["GET"])
+def api_load_session(session_id):
+    user_id = _current_user_id()
+    if not user_id:
+        return jsonify({"error": "Authentication required"}), 401
+
+    try:
+        with _get_db_conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    f"""
+                    SELECT id, mode_slug, mode_name, session_name, bundle
+                    FROM {SESSIONS_TABLE}
+                    WHERE id::text = %s AND user_id::text = %s
+                    LIMIT 1
+                    """,
+                    (str(session_id), user_id),
+                )
+                row = cur.fetchone()
+    except Exception as exc:
+        return jsonify({"error": "Failed to load session from database", "details": str(exc)}), 500
+
+    if not row:
+        return jsonify({"error": "Session not found"}), 404
+
+    raw_bundle = row.get("bundle")
+    if isinstance(raw_bundle, str):
+        bundle = json.loads(raw_bundle)
+    elif isinstance(raw_bundle, dict):
+        bundle = raw_bundle
+    else:
+        bundle = {}
+
+    mode_slug = row.get("mode_slug") or "tryout"
+    session["loaded_session_bundle"] = bundle
+    session["active_mode"] = row.get("mode_name") or "TryOut Mode"
+    if isinstance(bundle, dict):
+        if "cached_raw" in bundle:
+            session["cached_raw"] = bundle["cached_raw"]
+        if "cached_processed" in bundle:
+            session["cached_processed"] = bundle["cached_processed"]
+        restore_full_session_bundle(bundle, expected_mode=row.get("mode_name"))
+
+    return jsonify({
+        "ok": True,
+        "redirect": _mode_redirect_url(mode_slug),
+        "bundle": bundle,
+    })
 
 
 @app.route("/save-local-session", methods=["POST"])
@@ -1760,22 +2008,15 @@ SESSION_TOP_BAR_HTML = """
             Mode Hub
         </a>
         <button type="button" onclick="triggerTopBarLoad()" style="color: #e2e8f0; background: #1e293b; border: 1px solid #475569; font-size: 0.85rem; font-weight: 600; padding: 7px 13px; border-radius: 6px; cursor: pointer;">
-            📂 Load Session
+            📂 Import JSON File
         </button>
         <button type="button" onclick="triggerTopBarSave()" style="background: #2563eb; color: #ffffff; border: none; font-size: 0.85rem; font-weight: 700; padding: 7px 15px; border-radius: 6px; cursor: pointer;">
-            💾 Save Session
+            💾 Save Session to DB
         </button>
         <input type="file" id="topBarSessionFile" accept=".json" style="display: none;" onchange="handleTopBarSessionUpload(event)">
     </div>
 </div>
 <script>
-const SHARED_WORKDIR_DB = 'EvalBricksWorkingDirDB';
-const SHARED_WORKDIR_STORE = 'handles';
-const SHARED_WORKDIR_KEY = 'activeEvalbricksDirHandle';
-const SHARED_WORKDIR_META_KEY = 'evalbricks_working_dir_meta_v1';
-const SHARED_SESSIONS_KEY = 'evalbricks_saved_sessions_v2';
-const SHARED_TARGET_FOLDER = 'evalbricks';
-
 (function hydrateTopBarMode() {
     const badge = document.getElementById('topBarActiveModeBadge');
     if (!badge) return;
@@ -1796,177 +2037,41 @@ function getTopBarModeInfo() {
     return { modeName, slug };
 }
 
-function buildTopBarFilename(slug) {
-    const now = new Date();
-    const pad = n => String(n).padStart(2, '0');
-    const stamp = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}_${pad(now.getHours())}-${pad(now.getMinutes())}-${pad(now.getSeconds())}`;
-    return `evalbricks_${slug}_${stamp}.json`;
-}
-
-function openSharedWorkDirDB() {
-    return new Promise((resolve, reject) => {
-        const req = indexedDB.open(SHARED_WORKDIR_DB, 1);
-        req.onupgradeneeded = () => {
-            if (!req.result.objectStoreNames.contains(SHARED_WORKDIR_STORE)) {
-                req.result.createObjectStore(SHARED_WORKDIR_STORE);
-            }
-        };
-        req.onsuccess = () => resolve(req.result);
-        req.onerror = () => reject(req.error);
-    });
-}
-
-async function readSharedWorkDirHandle() {
-    try {
-        const db = await openSharedWorkDirDB();
-        const tx = db.transaction(SHARED_WORKDIR_STORE, 'readonly');
-        const req = tx.objectStore(SHARED_WORKDIR_STORE).get(SHARED_WORKDIR_KEY);
-        return await new Promise((resolve) => {
-            req.onsuccess = () => resolve(req.result || null);
-            req.onerror = () => resolve(null);
-        });
-    } catch (e) {
-        return null;
-    }
-}
-
-async function writeSharedWorkDirHandle(handle) {
-    try {
-        const db = await openSharedWorkDirDB();
-        const tx = db.transaction(SHARED_WORKDIR_STORE, 'readwrite');
-        tx.objectStore(SHARED_WORKDIR_STORE).put(handle, SHARED_WORKDIR_KEY);
-        await new Promise((resolve) => { tx.oncomplete = resolve; });
-    } catch (e) {}
-}
-
-async function ensureSharedReadWrite(handle) {
-    if (!handle) return false;
-    if (typeof handle.queryPermission === 'function') {
-        const q = await handle.queryPermission({ mode: 'readwrite' });
-        if (q === 'granted') return true;
-    }
-    if (typeof handle.requestPermission === 'function') {
-        const r = await handle.requestPermission({ mode: 'readwrite' });
-        return r === 'granted';
-    }
-    return true;
-}
-
-async function getLandingEvalbricksHandle() {
-    // 1. Use the evalbricks directory handle created/selected on the landing page
-    let handle = await readSharedWorkDirHandle();
-    if (handle) {
-        if ((handle.name || '').toLowerCase() !== SHARED_TARGET_FOLDER) {
-            try {
-                handle = await handle.getDirectoryHandle(SHARED_TARGET_FOLDER, { create: true });
-                await writeSharedWorkDirHandle(handle);
-            } catch (e) {}
-        }
-        const ok = await ensureSharedReadWrite(handle);
-        if (ok) return handle;
-    }
-
-    // 2. If no handle was saved yet, prompt directly from the save click gesture
-    if (typeof window.showDirectoryPicker === 'function') {
-        try {
-            const picked = await window.showDirectoryPicker({ mode: 'readwrite' });
-            const target = (picked.name || '').toLowerCase() === SHARED_TARGET_FOLDER
-                ? picked
-                : await picked.getDirectoryHandle(SHARED_TARGET_FOLDER, { create: true });
-            const ok = await ensureSharedReadWrite(target);
-            if (!ok) return null;
-            await writeSharedWorkDirHandle(target);
-            localStorage.setItem(SHARED_WORKDIR_META_KEY, JSON.stringify({
-                folderName: target.name || SHARED_TARGET_FOLDER,
-                displayPath: (picked.name || '').toLowerCase() === SHARED_TARGET_FOLDER
-                    ? picked.name
-                    : `${picked.name}/${SHARED_TARGET_FOLDER}`,
-                updatedAt: new Date().toISOString()
-            }));
-            return target;
-        } catch (err) {
-            if (err && err.name !== 'AbortError') {
-                console.error('Directory picker error:', err);
-            }
-        }
-    }
-    return null;
-}
-
-function mirrorSessionToLandingStorage(slug, modeName, fileName, bundle) {
-    try {
-        const store = JSON.parse(localStorage.getItem(SHARED_SESSIONS_KEY) || '{"tryout":[],"practice":[],"postgame":[]}');
-        if (!store[slug]) store[slug] = [];
-        const rawCount = Array.isArray(bundle.cached_raw) ? bundle.cached_raw.length : 0;
-        const procCount = Array.isArray(bundle.cached_processed) ? bundle.cached_processed.length : 0;
-
-        store[slug] = store[slug].filter(item => item.name !== fileName);
-        store[slug].unshift({
-            name: fileName,
-            mode: modeName,
-            recordCount: procCount > 0 ? procCount : rawCount,
-            savedAt: bundle.saved_at || new Date().toISOString(),
-            bundle: bundle
-        });
-        localStorage.setItem(SHARED_SESSIONS_KEY, JSON.stringify(store));
-    } catch (e) {}
-}
-
-function downloadJsonFallback(fileName, bundle) {
-    const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = fileName;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-}
-
 async function triggerTopBarSave() {
     const { modeName, slug } = getTopBarModeInfo();
     const feedbackEl = document.getElementById('topBarSaveFeedback');
-    if (feedbackEl) feedbackEl.textContent = 'Saving...';
+    if (feedbackEl) feedbackEl.textContent = 'Saving to database...';
 
     try {
-        const dirHandle = await getLandingEvalbricksHandle();
-
-        const res = await fetch(`/export-session?format=json&mode=${encodeURIComponent(slug)}`, {
+        const expRes = await fetch(`/export-session?format=json&mode=${encodeURIComponent(slug)}`, {
             headers: { 'X-Requested-With': 'fetch' }
         });
-        const payload = await res.json();
-        if (!res.ok || !payload.bundle) {
-            alert(payload.error || 'Could not export session data.');
+        const expPayload = await expRes.json();
+        if (!expRes.ok || !expPayload.bundle) {
+            alert(expPayload.error || 'Could not export session data.');
             if (feedbackEl) feedbackEl.textContent = '';
             return;
         }
 
-        const bundle = payload.bundle;
-        const fileName = payload.filename || buildTopBarFilename(slug);
-        bundle.mode = modeName;
-        bundle.mode_slug = slug;
-        bundle.session_name = fileName;
-        bundle.working_directory = (dirHandle && dirHandle.name) || SHARED_TARGET_FOLDER;
-
-        mirrorSessionToLandingStorage(slug, modeName, fileName, bundle);
-
-        if (dirHandle) {
-            const fileHandle = await dirHandle.getFileHandle(fileName, { create: true });
-            const writable = await fileHandle.createWritable();
-            await writable.write(JSON.stringify(bundle, null, 2));
-            await writable.close();
-
-            if (feedbackEl) {
-                feedbackEl.textContent = `✓ Saved to ${dirHandle.name || SHARED_TARGET_FOLDER}/${fileName}`;
-                setTimeout(() => { feedbackEl.textContent = ''; }, 4000);
-            }
+        const saveRes = await fetch('/api/sessions/save', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                mode_slug: slug,
+                mode: modeName,
+                session_name: expPayload.filename || null,
+                bundle: expPayload.bundle
+            })
+        });
+        const saveData = await saveRes.json();
+        if (!saveRes.ok || !saveData.ok) {
+            alert((saveData && saveData.error) || 'Could not save session to database.');
+            if (feedbackEl) feedbackEl.textContent = '';
             return;
         }
 
-        downloadJsonFallback(fileName, bundle);
         if (feedbackEl) {
-            feedbackEl.textContent = `✓ Downloaded ${fileName}`;
+            feedbackEl.textContent = `✓ Saved ${saveData.session.name}`;
             setTimeout(() => { feedbackEl.textContent = ''; }, 4000);
         }
     } catch (err) {
@@ -2004,7 +2109,6 @@ async function handleTopBarSessionUpload(event) {
 }
 </script>
 """
-
 LANDING_PAGE_HTML = """
 <!DOCTYPE html>
 <html lang="en">
@@ -2045,7 +2149,7 @@ LANDING_PAGE_HTML = """
             color: #ffffff;
         }
         .hero {
-            margin-bottom: 20px;
+            margin-bottom: 24px;
         }
         .hero h1 {
             font-size: 2rem;
@@ -2059,59 +2163,6 @@ LANDING_PAGE_HTML = """
         .hero p {
             color: #94a3b8;
             font-size: 0.95rem;
-        }
-        .step1-banner {
-            display: flex;
-            flex-wrap: wrap;
-            justify-content: space-between;
-            align-items: center;
-            gap: 16px;
-            background: #111827;
-            border: 1px solid rgba(96, 165, 250, 0.35);
-            border-radius: 12px;
-            padding: 16px 20px;
-            margin-bottom: 22px;
-            box-shadow: 0 8px 20px rgba(0, 0, 0, 0.2);
-        }
-        .step1-label {
-            display: inline-block;
-            font-size: 0.72rem;
-            font-weight: 800;
-            letter-spacing: 0.06em;
-            text-transform: uppercase;
-            color: #60a5fa;
-            background: rgba(37, 99, 235, 0.18);
-            border: 1px solid rgba(96, 165, 250, 0.4);
-            padding: 3px 9px;
-            border-radius: 999px;
-            margin-bottom: 6px;
-        }
-        .step1-title {
-            font-size: 1.05rem;
-            font-weight: 700;
-            color: #f8fafc;
-            margin-bottom: 4px;
-        }
-        .step1-status {
-            font-size: 0.875rem;
-            color: #94a3b8;
-        }
-        .step1-status strong {
-            color: #e2e8f0;
-        }
-        .step1-btn {
-            background: #2563eb;
-            color: #ffffff;
-            border: none;
-            border-radius: 8px;
-            padding: 11px 16px;
-            font-size: 0.9rem;
-            font-weight: 700;
-            cursor: pointer;
-            white-space: nowrap;
-        }
-        .step1-btn:hover {
-            background: #1d4ed8;
         }
         .modes-grid {
             display: grid;
@@ -2277,21 +2328,7 @@ LANDING_PAGE_HTML = """
 
         <div class="hero">
             <h1>Eval<span>Bricks</span> Workspace Modes</h1>
-            <p>Each mode maintains its own independent sessions.</p>
-        </div>
-
-        <div class="step1-banner">
-            <div>
-                <span class="step1-label">Step 1</span>
-                <div class="step1-title">Step 1: Create or Select a working directory</div>
-                <div id="workingDirStatus" class="step1-status">
-                    Ask for permission to create an <strong>evalbricks</strong> folder if it does not exist or select an existing folder. All saved files will go there.
-                </div>
-            </div>
-            <button type="button" class="step1-btn" onclick="createOrSelectWorkingDirectory()">
-                📁 Create or Select Working Directory
-            </button>
-
+            <p>Each mode maintains its own cloud-saved sessions synced across all your devices.</p>
         </div>
 
         <div class="modes-grid">
@@ -2299,55 +2336,45 @@ LANDING_PAGE_HTML = """
                 <span class="badge badge-active">Active Workspace</span>
                 <div class="mode-title">TryOut Mode</div>
                 <div class="mode-desc">Full tryout evaluation workspace with independent TryOut sessions.</div>
-                <a class="create-btn" href="/tryout-mode" onclick="sessionStorage.setItem('evalbricks_active_mode', 'TryOut Mode')">+ Create New Session</a>
+                <a class="create-btn" href="/start-mode/tryout?new=1" onclick="sessionStorage.setItem('evalbricks_active_mode', 'TryOut Mode')">+ Create New Session</a>
                 <div class="divider"></div>
                 <div class="sessions-header">
                     <h2>TryOut Sessions</h2>
                     <button type="button" class="save-mode-btn" onclick="saveCurrentToModeFolder('TryOut Mode', 'tryout')">💾 Save to Mode</button>
                 </div>
-                <div id="sessions-tryout"></div>
+                <div id="sessions-tryout"><div class="empty-sessions">Loading sessions...</div></div>
             </div>
 
             <div class="mode-card">
                 <span class="badge badge-independent">Independent Mode</span>
                 <div class="mode-title">Practice Mode</div>
                 <div class="mode-desc">Practice evaluation workspace with its own independent Practice sessions.</div>
-                <a class="create-btn" href="/practice-mode" onclick="sessionStorage.setItem('evalbricks_active_mode', 'Practice Mode')">+ Create New Session</a>
+                <a class="create-btn" href="/start-mode/practice?new=1" onclick="sessionStorage.setItem('evalbricks_active_mode', 'Practice Mode')">+ Create New Session</a>
                 <div class="divider"></div>
                 <div class="sessions-header">
                     <h2>Practice Sessions</h2>
                     <button type="button" class="save-mode-btn" onclick="saveCurrentToModeFolder('Practice Mode', 'practice')">💾 Save to Mode</button>
                 </div>
-                <div id="sessions-practice"></div>
+                <div id="sessions-practice"><div class="empty-sessions">Loading sessions...</div></div>
             </div>
 
             <div class="mode-card">
                 <span class="badge badge-independent">Independent Mode</span>
                 <div class="mode-title">Post Game Mode</div>
                 <div class="mode-desc">Post-game evaluation workspace with its own independent Post Game sessions.</div>
-                <a class="create-btn" href="/postgame-mode" onclick="sessionStorage.setItem('evalbricks_active_mode', 'Post Game Mode')">+ Create New Session</a>
+                <a class="create-btn" href="/start-mode/postgame?new=1" onclick="sessionStorage.setItem('evalbricks_active_mode', 'Post Game Mode')">+ Create New Session</a>
                 <div class="divider"></div>
                 <div class="sessions-header">
                     <h2>Post Game Sessions</h2>
                     <button type="button" class="save-mode-btn" onclick="saveCurrentToModeFolder('Post Game Mode', 'postgame')">💾 Save to Mode</button>
                 </div>
-                <div id="sessions-postgame"></div>
+                <div id="sessions-postgame"><div class="empty-sessions">Loading sessions...</div></div>
             </div>
         </div>
     </div>
 
 <script>
 (function () {
-    const WORKDIR_DB_NAME = 'EvalBricksWorkingDirDB';
-    const WORKDIR_STORE_NAME = 'handles';
-    const WORKDIR_HANDLE_KEY = 'activeEvalbricksDirHandle';
-    const WORKDIR_META_KEY = 'evalbricks_working_dir_meta_v1';
-    const SESSIONS_STORAGE_KEY = 'evalbricks_saved_sessions_v2';
-    const TARGET_FOLDER_NAME = 'evalbricks';
-
-    let workingDirHandle = null;
-    let workingDirHasAccess = false;
-
     const sessionsByMode = {
         tryout: [],
         practice: [],
@@ -2355,9 +2382,9 @@ LANDING_PAGE_HTML = """
     };
 
     const MODE_EMPTY_LABELS = {
-        tryout: 'No TryOut sessions listed yet.',
-        practice: 'No Practice sessions listed yet.',
-        postgame: 'No Post Game sessions listed yet.'
+        tryout: 'No TryOut sessions saved yet.',
+        practice: 'No Practice sessions saved yet.',
+        postgame: 'No Post Game sessions saved yet.'
     };
 
     function escapeHtml(str) {
@@ -2372,242 +2399,6 @@ LANDING_PAGE_HTML = """
         });
     }
 
-    function classifyModeSlug(modeStr, filename) {
-        const combined = (String(modeStr || '') + ' ' + String(filename || '')).toLowerCase();
-        if (combined.indexOf('practice') !== -1) return 'practice';
-        if (combined.indexOf('post') !== -1) return 'postgame';
-        return 'tryout';
-    }
-
-    function openWorkDirDB() {
-        return new Promise(function (resolve, reject) {
-            if (!window.indexedDB) {
-                reject(new Error('IndexedDB is not available in this browser context.'));
-                return;
-            }
-            const req = window.indexedDB.open(WORKDIR_DB_NAME, 1);
-            req.onupgradeneeded = function () {
-                if (!req.result.objectStoreNames.contains(WORKDIR_STORE_NAME)) {
-                    req.result.createObjectStore(WORKDIR_STORE_NAME);
-                }
-            };
-            req.onsuccess = function () { resolve(req.result); };
-            req.onerror = function () { reject(req.error); };
-        });
-    }
-
-    async function persistWorkingDirHandle(handle) {
-        try {
-            const db = await openWorkDirDB();
-            const tx = db.transaction(WORKDIR_STORE_NAME, 'readwrite');
-            tx.objectStore(WORKDIR_STORE_NAME).put(handle, WORKDIR_HANDLE_KEY);
-            await new Promise(function (resolve, reject) {
-                tx.oncomplete = function () { resolve(); };
-                tx.onerror = function () { reject(tx.error); };
-            });
-        } catch (err) {
-            console.warn('Could not save folder handle to IndexedDB:', err);
-        }
-    }
-
-    async function getPersistedWorkingDirHandle() {
-        try {
-            const db = await openWorkDirDB();
-            const tx = db.transaction(WORKDIR_STORE_NAME, 'readonly');
-            const req = tx.objectStore(WORKDIR_STORE_NAME).get(WORKDIR_HANDLE_KEY);
-            return await new Promise(function (resolve) {
-                req.onsuccess = function () { resolve(req.result || null); };
-                req.onerror = function () { resolve(null); };
-            });
-        } catch (err) {
-            return null;
-        }
-    }
-
-    async function ensureReadWritePermission(handle) {
-        if (!handle) return false;
-        try {
-            if (typeof handle.queryPermission === 'function') {
-                const q = await handle.queryPermission({ mode: 'readwrite' });
-                if (q === 'granted') return true;
-            }
-            if (typeof handle.requestPermission === 'function') {
-                const r = await handle.requestPermission({ mode: 'readwrite' });
-                return r === 'granted';
-            }
-        } catch (err) {
-            console.warn('Permission check failed:', err);
-            return false;
-        }
-        return true;
-    }
-
-    window.createOrSelectWorkingDirectory = async function () {
-        if (typeof window.showDirectoryPicker !== 'function') {
-            alert('Folder selection is not supported in this browser or context. Please use a Chromium browser such as Chrome or Edge over HTTPS.');
-            return;
-        }
-
-        try {
-            const picked = await window.showDirectoryPicker({ mode: 'readwrite' });
-            const isEvalbricks = (picked.name || '').toLowerCase() === TARGET_FOLDER_NAME;
-            const targetHandle = isEvalbricks
-                ? picked
-                : await picked.getDirectoryHandle(TARGET_FOLDER_NAME, { create: true });
-
-            const granted = await ensureReadWritePermission(targetHandle);
-            if (!granted) {
-                alert('Read/write permission was not granted for the evalbricks folder.');
-                return;
-            }
-
-            workingDirHandle = targetHandle;
-            workingDirHasAccess = true;
-            await persistWorkingDirHandle(targetHandle);
-
-            const displayPath = isEvalbricks
-                ? picked.name
-                : (picked.name + '/' + TARGET_FOLDER_NAME);
-
-            try {
-                localStorage.setItem(WORKDIR_META_KEY, JSON.stringify({
-                    folderName: targetHandle.name || TARGET_FOLDER_NAME,
-                    displayPath: displayPath,
-                    updatedAt: new Date().toISOString()
-                }));
-            } catch (e) {}
-
-            await refreshAllModeSessions();
-        } catch (err) {
-            if (err && err.name !== 'AbortError') {
-                console.error('createOrSelectWorkingDirectory failed:', err);
-                alert('Could not open folder picker: ' + (err.message || err));
-            }
-        }
-    };
-
-    window.reauthorizeSavedWorkingDir = async function () {
-        if (!workingDirHandle) {
-            workingDirHandle = await getPersistedWorkingDirHandle();
-        }
-        if (!workingDirHandle) {
-            await window.createOrSelectWorkingDirectory();
-            return;
-        }
-        const granted = await ensureReadWritePermission(workingDirHandle);
-        workingDirHasAccess = granted;
-        if (granted) {
-            await persistWorkingDirHandle(workingDirHandle);
-        }
-        await refreshAllModeSessions();
-    };
-
-    async function scanWorkingDirForSessions() {
-        workingDirHasAccess = false;
-        if (!workingDirHandle || typeof workingDirHandle.entries !== 'function') return;
-
-        try {
-            if (typeof workingDirHandle.queryPermission === 'function') {
-                const perm = await workingDirHandle.queryPermission({ mode: 'readwrite' });
-                if (perm !== 'granted') return;
-            }
-            workingDirHasAccess = true;
-
-            const iter = workingDirHandle.entries();
-            while (true) {
-                const next = await iter.next();
-                if (next.done) break;
-                const pair = next.value;
-                const name = pair[0];
-                const entry = pair[1];
-
-                if (!entry || entry.kind !== 'file' || !name.toLowerCase().endsWith('.json')) continue;
-
-                try {
-                    const file = await entry.getFile();
-                    const text = await file.text();
-                    const data = JSON.parse(text);
-                    const slug = classifyModeSlug(data && data.mode, name);
-
-                    if (sessionsByMode[slug].some(function (item) { return item.name === name; })) continue;
-
-                    const rawCount = Array.isArray(data && data.cached_raw) ? data.cached_raw.length : 0;
-                    const procCount = Array.isArray(data && data.cached_processed) ? data.cached_processed.length : 0;
-                    const recCount = Array.isArray(data && data.records)
-                        ? data.records.length
-                        : (Array.isArray(data && data.evaluations) ? data.evaluations.length : (procCount > 0 ? procCount : rawCount));
-
-                    sessionsByMode[slug].push({
-                        name: name,
-                        mode: (data && data.mode) || (slug === 'practice' ? 'Practice Mode' : (slug === 'postgame' ? 'Post Game Mode' : 'TryOut Mode')),
-                        recordCount: recCount,
-                        lastModified: file.lastModified || 0,
-                        bundle: data
-                    });
-                } catch (fileErr) {
-                    console.warn('Skipped session file ' + name + ':', fileErr);
-                }
-            }
-        } catch (err) {
-            console.warn('Error scanning working directory:', err);
-        }
-    }
-
-    async function refreshAllModeSessions() {
-        sessionsByMode.tryout = [];
-        sessionsByMode.practice = [];
-        sessionsByMode.postgame = [];
-
-        await scanWorkingDirForSessions();
-
-        let browserStore = { tryout: [], practice: [], postgame: [] };
-        try {
-            browserStore = JSON.parse(localStorage.getItem(SESSIONS_STORAGE_KEY) || '{"tryout":[],"practice":[],"postgame":[]}');
-        } catch (e) {}
-
-        ['tryout', 'practice', 'postgame'].forEach(function (slug) {
-            const seen = new Set(sessionsByMode[slug].map(function (i) { return i.name; }));
-            (browserStore[slug] || []).forEach(function (item) {
-                const name = item.name || item.filename;
-                if (!name || seen.has(name)) return;
-                seen.add(name);
-                sessionsByMode[slug].push({
-                    name: name,
-                    mode: item.mode || slug,
-                    recordCount: item.recordCount || 0,
-                    lastModified: item.savedAt ? Date.parse(item.savedAt) : 0,
-                    bundle: item.bundle || null
-                });
-            });
-            sessionsByMode[slug].sort(function (a, b) { return (b.lastModified || 0) - (a.lastModified || 0); });
-        });
-
-        updateWorkingDirStatusBanner();
-        renderModeLists();
-    }
-
-    function updateWorkingDirStatusBanner() {
-        const statusEl = document.getElementById('workingDirStatus');
-        if (!statusEl) return;
-
-        let meta = null;
-        try {
-            meta = JSON.parse(localStorage.getItem(WORKDIR_META_KEY) || 'null');
-        } catch (e) {}
-
-        const dirLabel = (meta && meta.displayPath) || (workingDirHandle && workingDirHandle.name) || TARGET_FOLDER_NAME;
-        const total = sessionsByMode.tryout.length + sessionsByMode.practice.length + sessionsByMode.postgame.length;
-
-        if (workingDirHandle && workingDirHasAccess) {
-            statusEl.innerHTML = 'Active working directory: <strong>' + escapeHtml(dirLabel) + '</strong> — all saved files go here (' + total + ' session(s) listed).';
-        } else if (workingDirHandle || (meta && meta.displayPath)) {
-            statusEl.innerHTML = 'Saved working directory: <strong>' + escapeHtml(dirLabel) + '</strong>. ' +
-                '<button type="button" onclick="reauthorizeSavedWorkingDir()" style="margin-left:6px;background:#1e293b;color:#60a5fa;border:1px solid #3b82f6;border-radius:6px;padding:3px 9px;font-size:0.8rem;font-weight:600;cursor:pointer;">Allow Folder Access</button>';
-        } else {
-            statusEl.innerHTML = 'Ask for permission to create an <strong>' + escapeHtml(TARGET_FOLDER_NAME) + '</strong> folder if it does not exist or select an existing folder. All saved files will go there.';
-        }
-    }
-
     function renderModeLists() {
         ['tryout', 'practice', 'postgame'].forEach(function (slug) {
             const container = document.getElementById('sessions-' + slug);
@@ -2619,110 +2410,86 @@ LANDING_PAGE_HTML = """
             }
             container.innerHTML = '<div class="session-list">' + list.map(function (item, idx) {
                 return '<div class="session-row">' +
-                    '<button type="button" class="session-name" onclick="openModeSession(\'' + slug + '\', ' + idx + ')">' + escapeHtml(item.name) + '</button>' +
+                    '<button type="button" class="session-name" onclick="loadSupabaseSession(\'' + slug + '\', ' + idx + ')">' + escapeHtml(item.name) + '</button>' +
                     '<div class="session-meta">' +
                     '<span class="session-pill">' + (item.recordCount || 0) + ' records</span>' +
-                    '<button type="button" class="session-open-link" onclick="openModeSession(\'' + slug + '\', ' + idx + ')">Open Session →</button>' +
+                    '<button type="button" class="session-open-link" onclick="loadSupabaseSession(\'' + slug + '\', ' + idx + ')">Open Session →</button>' +
                     '</div></div>';
             }).join('') + '</div>';
         });
     }
 
-    window.openModeSession = async function (slug, idx) {
-        const item = (sessionsByMode[slug] || [])[idx];
-        if (!item || !item.bundle) return;
+    async function refreshSessionsFromSupabase() {
         try {
-            const res = await fetch('/import-session', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ bundle: item.bundle, expected_mode: item.mode })
-            });
+            const res = await fetch('/api/sessions', { cache: 'no-store' });
+            const data = await res.json();
+            if (res.ok && data && data.sessions) {
+                sessionsByMode.tryout = Array.isArray(data.sessions.tryout) ? data.sessions.tryout : [];
+                sessionsByMode.practice = Array.isArray(data.sessions.practice) ? data.sessions.practice : [];
+                sessionsByMode.postgame = Array.isArray(data.sessions.postgame) ? data.sessions.postgame : [];
+            }
+        } catch (err) {
+            console.error('Failed to load sessions from database:', err);
+        }
+        renderModeLists();
+    }
+
+    window.loadSupabaseSession = async function (slug, idx) {
+        const item = (sessionsByMode[slug] || [])[idx];
+        if (!item || !item.id) return;
+        try {
+            const res = await fetch('/api/sessions/load/' + encodeURIComponent(item.id));
             const data = await res.json();
             if (res.ok && data.redirect) {
                 window.location.href = data.redirect;
             } else {
-                alert((data && data.error) || 'Could not open session.');
+                alert((data && data.error) || 'Could not load session from database.');
             }
         } catch (err) {
-            alert('Error opening session: ' + (err.message || err));
+            alert('Error loading session: ' + (err.message || err));
         }
     };
 
     window.saveCurrentToModeFolder = async function (modeName, slug) {
         try {
-            if (!workingDirHandle) {
-                workingDirHandle = await getPersistedWorkingDirHandle();
-            }
-            if (!workingDirHandle) {
-                await window.createOrSelectWorkingDirectory();
-            }
-            if (!workingDirHandle) return;
-
-            const granted = await ensureReadWritePermission(workingDirHandle);
-            if (!granted) {
-                alert('Folder read/write permission is required to save files.');
-                return;
-            }
-
-            const res = await fetch('/export-session?format=json&mode=' + encodeURIComponent(slug), {
+            const expRes = await fetch('/export-session?format=json&mode=' + encodeURIComponent(slug), {
                 headers: { 'X-Requested-With': 'fetch' }
             });
-            const payload = await res.json();
-            if (!res.ok || !payload.bundle) {
-                alert((payload && payload.error) || 'Could not export session.');
+            const expData = await expRes.json();
+            if (!expRes.ok || !expData.bundle) {
+                alert((expData && expData.error) || 'Could not export session data.');
                 return;
             }
 
-            const now = new Date();
-            const pad = function (n) { return String(n).padStart(2, '0'); };
-            const stamp = now.getFullYear() + '-' + pad(now.getMonth() + 1) + '-' + pad(now.getDate()) + '_' +
-                pad(now.getHours()) + '-' + pad(now.getMinutes()) + '-' + pad(now.getSeconds());
-            const fileName = payload.filename || ('evalbricks_' + slug + '_' + stamp + '.json');
-
-            payload.bundle.mode = modeName;
-            payload.bundle.mode_slug = slug;
-            payload.bundle.session_name = fileName;
-
-            const fileHandle = await workingDirHandle.getFileHandle(fileName, { create: true });
-            const writable = await fileHandle.createWritable();
-            await writable.write(JSON.stringify(payload.bundle, null, 2));
-            await writable.close();
-            await persistWorkingDirHandle(workingDirHandle);
-
-            const store = JSON.parse(localStorage.getItem(SESSIONS_STORAGE_KEY) || '{"tryout":[],"practice":[],"postgame":[]}');
-            if (!store[slug]) store[slug] = [];
-            const rawCount = Array.isArray(payload.bundle.cached_raw) ? payload.bundle.cached_raw.length : 0;
-            const procCount = Array.isArray(payload.bundle.cached_processed) ? payload.bundle.cached_processed.length : 0;
-            store[slug] = store[slug].filter(function (i) { return i.name !== fileName; });
-            store[slug].unshift({
-                name: fileName,
-                mode: modeName,
-                recordCount: procCount > 0 ? procCount : rawCount,
-                savedAt: payload.bundle.saved_at || new Date().toISOString(),
-                bundle: payload.bundle
+            const saveRes = await fetch('/api/sessions/save', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    mode_slug: slug,
+                    mode: modeName,
+                    session_name: expData.filename || null,
+                    bundle: expData.bundle
+                })
             });
-            localStorage.setItem(SESSIONS_STORAGE_KEY, JSON.stringify(store));
+            const saveData = await saveRes.json();
+            if (!saveRes.ok || !saveData.ok) {
+                alert((saveData && saveData.error) || 'Could not save session to database.');
+                return;
+            }
 
-            await refreshAllModeSessions();
+            await refreshSessionsFromSupabase();
         } catch (err) {
-            alert('Error saving session: ' + (err.message || err));
+            alert('Error saving session to database: ' + (err.message || err));
         }
     };
 
-    async function initEvalbricksWorkingDir() {
-        workingDirHandle = await getPersistedWorkingDirHandle();
-        await refreshAllModeSessions();
-    }
-
     if (document.readyState === 'loading') {
-        document.addEventListener('DOMContentLoaded', initEvalbricksWorkingDir);
+        document.addEventListener('DOMContentLoaded', refreshSessionsFromSupabase);
     } else {
-        initEvalbricksWorkingDir();
+        refreshSessionsFromSupabase();
     }
 })();
 </script>
-
-
 </body>
 </html>
 """
