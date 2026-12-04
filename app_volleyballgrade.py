@@ -2418,7 +2418,7 @@ LANDING_PAGE_HTML = """
                 <div class="divider"></div>
                 <div class="sessions-header">
                     <h2>TryOut Sessions</h2>
-                    <button type="button" class="save-mode-btn" onclick="saveCurrentToModeFolder('TryOut Mode', 'tryout')">💾 Save to Mode</button>
+                   
                 </div>
                 <div id="sessions-tryout"><div class="empty-sessions">Loading sessions...</div></div>
             </div>
@@ -2431,7 +2431,7 @@ LANDING_PAGE_HTML = """
                 <div class="divider"></div>
                 <div class="sessions-header">
                     <h2>Practice Sessions</h2>
-                    <button type="button" class="save-mode-btn" onclick="saveCurrentToModeFolder('Practice Mode', 'practice')">💾 Save to Mode</button>
+                   
                 </div>
                 <div id="sessions-practice"><div class="empty-sessions">Loading sessions...</div></div>
             </div>
@@ -2444,7 +2444,7 @@ LANDING_PAGE_HTML = """
                 <div class="divider"></div>
                 <div class="sessions-header">
                     <h2>Post Game Sessions</h2>
-                    <button type="button" class="save-mode-btn" onclick="saveCurrentToModeFolder('Post Game Mode', 'postgame')">💾 Save to Mode</button>
+                   
                 </div>
                 <div id="sessions-postgame"><div class="empty-sessions">Loading sessions...</div></div>
             </div>
