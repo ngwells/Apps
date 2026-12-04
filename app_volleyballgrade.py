@@ -368,11 +368,75 @@ def reset_password():
 
 
 # --- Protected Routes ---
+
+def _classify_mode_slug(mode_text: str, filename: str = "") -> str:
+    combined = f"{mode_text or ''} {filename or ''}".lower()
+    if "practice" in combined:
+        return "practice"
+    if "post" in combined:
+        return "postgame"
+    return "tryout"
+
+
+def get_all_sessions_grouped_by_mode(user_id: str) -> dict:
+    """Collects sessions from server storage (and Google Drive if configured) grouped by mode."""
+    grouped = {"tryout": [], "practice": [], "postgame": []}
+    seen = {"tryout": set(), "practice": set(), "postgame": set()}
+
+    # 1. Server-side session files in instance/evalbricks/
+    if os.path.exists(SESSIONS_DIR):
+        for fname in sorted(os.listdir(SESSIONS_DIR), reverse=True):
+            if not fname.endswith(".json"):
+                continue
+            fpath = os.path.join(SESSIONS_DIR, fname)
+            try:
+                with open(fpath, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                if data.get("user_id") and str(data.get("user_id")) != str(user_id):
+                    continue
+                mode_label = data.get("mode") or "TryOut Mode"
+                slug = _classify_mode_slug(mode_label, fname)
+                session_name = data.get("session_name") or fname
+                if session_name in seen[slug]:
+                    continue
+                seen[slug].add(session_name)
+                raw_count = len(data.get("cached_raw") or [])
+                proc_count = len(data.get("cached_processed") or [])
+                grouped[slug].append({
+                    "name": session_name,
+                    "filename": fname,
+                    "mode": mode_label,
+                    "record_count": proc_count if proc_count > 0 else raw_count,
+                    "saved_at": data.get("saved_at", ""),
+                    "source": "server",
+                })
+            except Exception:
+                continue
+
+    # 2. Optional Google Drive sessions if configured via environment variables
+    try:
+        user_obj = User.query.filter_by(id=str(user_id)).first()
+        if user_obj and os.environ.get("GOOGLE_SERVICE_ACCOUNT_JSON"):
+            drive_grouped = list_user_drive_sessions_grouped(user_obj.email)
+            for slug in ("tryout", "practice", "postgame"):
+                for item in drive_grouped.get(slug, []):
+                    item_name = item.get("name") or item.get("filename")
+                    if item_name and item_name not in seen[slug]:
+                        seen[slug].add(item_name)
+                        item["source"] = "drive"
+                        grouped[slug].append(item)
+    except Exception:
+        pass
+
+    return grouped
+
+
+
 @app.route("/")
 def index():
     if "user_id" not in session:
         return redirect(url_for("login"))
-    saved_sessions = get_saved_local_sessions(session["user_id"])
+    saved_sessions = get_all_sessions_grouped_by_mode(session["user_id"])
     return render_template_string(
         LANDING_PAGE_HTML,
         shared_nav=SHARED_NAV,
@@ -2298,48 +2362,82 @@ LANDING_PAGE_HTML = """<!DOCTYPE html>
         postgame: []
     };
 
-    function normalizeModeSlug(modeStr, filenameStr = '') {
-        const combined = `${String(modeStr || '')} ${String(filenameStr || '')}`.toLowerCase().replace(/[^a-z]/g, '');
+    const MODE_META = {
+        tryout: { label: 'TryOut Mode', emptyText: 'No TryOut sessions listed yet.' },
+        practice: { label: 'Practice Mode', emptyText: 'No Practice sessions listed yet.' },
+        postgame: { label: 'Post Game Mode', emptyText: 'No Post Game sessions listed yet.' }
+    };
+
+    function classifyModeSlug(modeStr, filename = '') {
+        const combined = `${String(modeStr || '')} ${String(filename || '')}`.toLowerCase();
         if (combined.includes('practice')) return 'practice';
-        if (combined.includes('postgame')) return 'postgame';
+        if (combined.includes('post')) return 'postgame';
         return 'tryout';
     }
 
-    function mergeSavedSessionsFromAllSources() {
+    function addUniqueSession(slug, entry) {
+        if (!sessionsByMode[slug]) return;
+        const exists = sessionsByMode[slug].some(s =>
+            s.name === entry.name || (entry.drive_file_id && s.drive_file_id === entry.drive_file_id)
+        );
+        if (!exists) {
+            sessionsByMode[slug].push(entry);
+        }
+    }
+
+    function mergeFallbackSources() {
         const browserStore = JSON.parse(localStorage.getItem('evalbricks_saved_sessions_v2') || '{"tryout":[],"practice":[],"postgame":[]}');
 
         ['tryout', 'practice', 'postgame'].forEach(slug => {
-            const seenNames = new Set(sessionsByMode[slug].map(s => s.name));
-
             (browserStore[slug] || []).forEach(item => {
-                if (!seenNames.has(item.name)) {
-                    seenNames.add(item.name);
-                    sessionsByMode[slug].push({
-                        name: item.name,
-                        mode: item.mode || (slug === 'practice' ? 'Practice Mode' : (slug === 'postgame' ? 'Post Game Mode' : 'TryOut Mode')),
-                        recordCount: item.recordCount || 0,
-                        lastModified: item.savedAt ? Date.parse(item.savedAt) : 0,
-                        bundle: item.bundle
-                    });
-                }
+                const resolvedSlug = classifyModeSlug(item.mode, item.name);
+                if (resolvedSlug !== slug) return;
+                addUniqueSession(slug, {
+                    name: item.name,
+                    mode: item.mode || MODE_META[slug].label,
+                    recordCount: item.recordCount || 0,
+                    lastModified: item.savedAt ? Date.parse(item.savedAt) : 0,
+                    bundle: item.bundle || null
+                });
             });
 
             const srvList = Array.isArray(serverSessionsByMode) ? [] : (serverSessionsByMode[slug] || []);
             srvList.forEach(srv => {
-                if (!seenNames.has(srv.name)) {
-                    seenNames.add(srv.name);
-                    sessionsByMode[slug].push({
-                        name: srv.name,
-                        mode: srv.mode,
-                        recordCount: srv.record_count || 0,
-                        lastModified: srv.saved_at ? Date.parse(srv.saved_at) : 0,
-                        serverFilename: srv.filename,
-                        bundle: null
-                    });
-                }
+                const resolvedSlug = classifyModeSlug(srv.mode, srv.name || srv.filename);
+                if (resolvedSlug !== slug) return;
+                addUniqueSession(slug, {
+                    name: srv.name || srv.filename,
+                    mode: srv.mode || MODE_META[slug].label,
+                    recordCount: srv.record_count || 0,
+                    lastModified: srv.saved_at ? Date.parse(srv.saved_at) : 0,
+                    serverFilename: srv.filename || null,
+                    drive_file_id: srv.drive_file_id || null,
+                    bundle: null
+                });
             });
 
             sessionsByMode[slug].sort((a, b) => (b.lastModified || 0) - (a.lastModified || 0));
+        });
+    }
+
+    function renderAllModeLists() {
+        ['tryout', 'practice', 'postgame'].forEach(slug => {
+            const container = document.getElementById('sessions-' + slug);
+            if (!container) return;
+            const list = sessionsByMode[slug] || [];
+            if (!list.length) {
+                container.innerHTML = `<div class="empty-sessions">${MODE_META[slug].emptyText}</div>`;
+                return;
+            }
+            container.innerHTML = '<div class="session-list">' + list.map((item, idx) => `
+                <div class="session-row">
+                    <button type="button" class="session-name" onclick="openModeSession('${slug}', ${idx})">${escapeHtml(item.name)}</button>
+                    <div class="session-meta">
+                        <span class="session-pill">${item.recordCount || 0} records</span>
+                        <button type="button" class="session-open-link" onclick="openModeSession('${slug}', ${idx})">Open Session →</button>
+                    </div>
+                </div>
+            `).join('') + '</div>';
         });
     }
 
@@ -2372,15 +2470,6 @@ LANDING_PAGE_HTML = """<!DOCTYPE html>
         });
     }
 
-    async function clearPersistedDirHandle() {
-        try {
-            const db = await openDirDB();
-            const tx = db.transaction(STORE_NAME, 'readwrite');
-            tx.objectStore(STORE_NAME).delete(DIR_KEY);
-            await new Promise((resolve) => { tx.oncomplete = resolve; });
-        } catch (e) {}
-    }
-
     async function ensureReadWritePermission(handle) {
         if (!handle || !handle.queryPermission) return false;
         let perm = await handle.queryPermission({ mode: 'readwrite' });
@@ -2389,11 +2478,9 @@ LANDING_PAGE_HTML = """<!DOCTYPE html>
         return perm === 'granted';
     }
 
-    async function resolveLandingEvalbricksHandle(pickedHandle) {
-        const pickedName = (pickedHandle.name || '').toLowerCase();
-        if (pickedName === 'evalbricks') {
-            return pickedHandle;
-        }
+    async function resolveEvalbricksTarget(pickedHandle) {
+        const name = (pickedHandle.name || '').toLowerCase();
+        if (name === 'evalbricks') return pickedHandle;
         return await pickedHandle.getDirectoryHandle('evalbricks', { create: true });
     }
 
@@ -2408,13 +2495,13 @@ LANDING_PAGE_HTML = """<!DOCTYPE html>
                 mode: 'readwrite',
                 startIn: 'documents'
             });
-            const targetHandle = await resolveLandingEvalbricksHandle(picked);
+            const targetHandle = await resolveEvalbricksTarget(picked);
             const ok = await ensureReadWritePermission(targetHandle);
             if (!ok) return;
 
             evalbricksDirHandle = targetHandle;
             await persistDirHandle(targetHandle);
-            await refreshSessionsFromFolder();
+            await refreshSessionsByMode();
         } catch (err) {
             if (err.name !== 'AbortError') {
                 alert('Could not access folder: ' + err.message);
@@ -2422,64 +2509,35 @@ LANDING_PAGE_HTML = """<!DOCTYPE html>
         }
     }
 
-    function renderModeSessionList(slug, emptyLabel) {
-        const container = document.getElementById('sessions-' + slug);
-        if (!container) return;
-        const list = sessionsByMode[slug] || [];
-        if (!list.length) {
-            container.innerHTML = `<div class="empty-sessions">${emptyLabel}</div>`;
-            return;
-        }
-        container.innerHTML = '<div class="session-list">' + list.map((item, idx) => `
-            <div class="session-row">
-                <button type="button" class="session-name" onclick="openModeSession('${slug}', ${idx})">${escapeHtml(item.name)}</button>
-                <div class="session-meta">
-                    <span class="session-pill">${item.recordCount} records</span>
-                    <button type="button" class="session-open-link" onclick="openModeSession('${slug}', ${idx})">Open Session →</button>
-                </div>
-            </div>
-        `).join('') + '</div>';
-    }
-
-    function renderAllModeSessionLists() {
-        renderModeSessionList('tryout', 'No TryOut sessions listed yet.');
-        renderModeSessionList('practice', 'No Practice sessions listed yet.');
-        renderModeSessionList('postgame', 'No Post Game sessions listed yet.');
-    }
-
-    async function scanDirectoryRecursive(dirHandle, depth = 0) {
+    async function scanFolderRecursive(dirHandle, depth = 0) {
         if (!dirHandle || depth > 3) return;
         for await (const [name, entry] of dirHandle.entries()) {
             if (entry.kind === 'file' && name.toLowerCase().endsWith('.json')) {
                 try {
                     const file = await entry.getFile();
-                    const text = await file.text();
-                    const data = JSON.parse(text);
-                    const isEvalbricksBundle = data && (data.app === 'evalbricks' || Array.isArray(data.cached_raw) || Array.isArray(data.cached_processed));
-                    if (!isEvalbricksBundle) continue;
+                    const data = JSON.parse(await file.text());
+                    const valid = data && (data.app === 'evalbricks' || Array.isArray(data.cached_raw) || Array.isArray(data.cached_processed));
+                    if (!valid) continue;
 
-                    const slug = normalizeModeSlug(data.mode, name);
+                    const slug = classifyModeSlug(data.mode, name);
                     const rawCount = Array.isArray(data.cached_raw) ? data.cached_raw.length : 0;
                     const procCount = Array.isArray(data.cached_processed) ? data.cached_processed.length : 0;
 
-                    if (!sessionsByMode[slug].some(existing => existing.name === name)) {
-                        sessionsByMode[slug].push({
-                            name: name,
-                            mode: data.mode || (slug === 'practice' ? 'Practice Mode' : (slug === 'postgame' ? 'Post Game Mode' : 'TryOut Mode')),
-                            recordCount: procCount > 0 ? procCount : rawCount,
-                            lastModified: file.lastModified || 0,
-                            bundle: data
-                        });
-                    }
+                    addUniqueSession(slug, {
+                        name: name,
+                        mode: data.mode || MODE_META[slug].label,
+                        recordCount: procCount > 0 ? procCount : rawCount,
+                        lastModified: file.lastModified || 0,
+                        bundle: data
+                    });
                 } catch (e) {}
             } else if (entry.kind === 'directory') {
-                await scanDirectoryRecursive(entry, depth + 1);
+                await scanFolderRecursive(entry, depth + 1);
             }
         }
     }
 
-    async function refreshSessionsFromFolder() {
-        const statusEl = document.getElementById('evalbricksDirStatus');
+    async function refreshSessionsByMode() {
         sessionsByMode.tryout = [];
         sessionsByMode.practice = [];
         sessionsByMode.postgame = [];
@@ -2488,31 +2546,36 @@ LANDING_PAGE_HTML = """<!DOCTYPE html>
             try {
                 const perm = await evalbricksDirHandle.queryPermission({ mode: 'readwrite' });
                 if (perm === 'granted') {
-                    await scanDirectoryRecursive(evalbricksDirHandle, 0);
+                    await scanFolderRecursive(evalbricksDirHandle, 0);
                 }
-            } catch (err) {
-                await clearPersistedDirHandle();
+            } catch (e) {
                 evalbricksDirHandle = null;
             }
         }
 
-        mergeSavedSessionsFromAllSources();
+        mergeFallbackSources();
 
-        const totalCount = sessionsByMode.tryout.length + sessionsByMode.practice.length + sessionsByMode.postgame.length;
+        const statusEl = document.getElementById('evalbricksDirStatus');
+        const total = sessionsByMode.tryout.length + sessionsByMode.practice.length + sessionsByMode.postgame.length;
         if (statusEl) {
             if (evalbricksDirHandle) {
-                statusEl.innerHTML = 'Connected folder: <strong>' + escapeHtml(evalbricksDirHandle.name || 'evalbricks') + '</strong> (' + totalCount + ' total session(s) across TryOut, Practice, and Post Game)';
-            } else if (totalCount > 0) {
-                statusEl.innerHTML = 'Showing <strong>' + totalCount + '</strong> saved session(s). Click <strong>Select / Create evalbricks Folder</strong> to sync local folder files.';
+                statusEl.innerHTML = 'Connected folder: <strong>' + escapeHtml(evalbricksDirHandle.name || 'evalbricks') + '</strong> (' + total + ' session(s) across TryOut, Practice, and Post Game)';
+            } else if (total > 0) {
+                statusEl.innerHTML = 'Showing <strong>' + total + '</strong> saved session(s). Click <strong>Select / Create evalbricks Folder</strong> to sync local folder files.';
             }
         }
-        renderAllModeSessionLists();
+
+        renderAllModeLists();
     }
 
     async function openModeSession(slug, idx) {
         const item = (sessionsByMode[slug] || [])[idx];
         if (!item) return;
 
+        if (item.drive_file_id) {
+            window.location.href = `/open-drive-session/${encodeURIComponent(item.drive_file_id)}`;
+            return;
+        }
         if (!item.bundle && item.serverFilename) {
             window.location.href = `/open-session/${encodeURIComponent(item.serverFilename)}`;
             return;
@@ -2539,7 +2602,7 @@ LANDING_PAGE_HTML = """<!DOCTYPE html>
         if (!evalbricksDirHandle) {
             await selectEvalbricksFolder();
         }
-        const hasDirPerm = evalbricksDirHandle ? await ensureReadWritePermission(evalbricksDirHandle) : false;
+        const hasPerm = evalbricksDirHandle ? await ensureReadWritePermission(evalbricksDirHandle) : false;
 
         try {
             const res = await fetch(`/export-session?format=json&mode=${encodeURIComponent(slug)}`, {
@@ -2556,15 +2619,15 @@ LANDING_PAGE_HTML = """<!DOCTYPE html>
             const now = new Date();
             const pad = n => String(n).padStart(2, '0');
             const stamp = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}_${pad(now.getHours())}-${pad(now.getMinutes())}-${pad(now.getSeconds())}`;
-            const modeFileName = `evalbricks_${slug}_${stamp}.json`;
-            payload.bundle.session_name = modeFileName;
+            const fileName = `evalbricks_${slug}_${stamp}.json`;
+            payload.bundle.session_name = fileName;
 
             const rawStore = JSON.parse(localStorage.getItem('evalbricks_saved_sessions_v2') || '{"tryout":[],"practice":[],"postgame":[]}');
             if (!rawStore[slug]) rawStore[slug] = [];
             const rawCount = Array.isArray(payload.bundle.cached_raw) ? payload.bundle.cached_raw.length : 0;
             const procCount = Array.isArray(payload.bundle.cached_processed) ? payload.bundle.cached_processed.length : 0;
             rawStore[slug].unshift({
-                name: modeFileName,
+                name: fileName,
                 mode: modeName,
                 recordCount: procCount > 0 ? procCount : rawCount,
                 savedAt: payload.bundle.saved_at,
@@ -2572,16 +2635,17 @@ LANDING_PAGE_HTML = """<!DOCTYPE html>
             });
             localStorage.setItem('evalbricks_saved_sessions_v2', JSON.stringify(rawStore));
 
-            if (hasDirPerm) {
-                const targetDir = await resolveLandingEvalbricksHandle(evalbricksDirHandle);
-                const fileHandle = await targetDir.getFileHandle(modeFileName, { create: true });
-                const writable = await fileHandle.createWritable();
+            if (hasPerm) {
+                const targetDir = await resolveEvalbricksTarget(evalbricksDirHandle);
+                const fh = await targetDir.getFileHandle(fileName, { create: true });
+                const writable = await fh.createWritable();
                 await writable.write(JSON.stringify(payload.bundle, null, 2));
                 await writable.close();
             }
-            await refreshSessionsFromFolder();
+
+            await refreshSessionsByMode();
         } catch (err) {
-            alert('Failed to save session to mode folder: ' + err.message);
+            alert('Failed to save session to mode: ' + err.message);
         }
     }
 
@@ -2621,16 +2685,7 @@ LANDING_PAGE_HTML = """<!DOCTYPE html>
     }
 
     window.addEventListener('DOMContentLoaded', async () => {
-        mergeSavedSessionsFromAllSources();
-        renderAllModeSessionLists();
-
-        const totalInitial = sessionsByMode.tryout.length + sessionsByMode.practice.length + sessionsByMode.postgame.length;
-        const statusEl = document.getElementById('evalbricksDirStatus');
-        if (statusEl && totalInitial > 0) {
-            statusEl.innerHTML =
-                'Showing <strong>' + totalInitial + '</strong> saved session(s) across modes. Click <strong>Select / Create evalbricks Folder</strong> to sync local folder files.';
-        }
-
+        await refreshSessionsByMode();
         if (typeof window.showDirectoryPicker !== 'function') return;
         try {
             const savedHandle = await getPersistedDirHandle();
@@ -2638,7 +2693,7 @@ LANDING_PAGE_HTML = """<!DOCTYPE html>
                 const perm = await savedHandle.queryPermission({ mode: 'readwrite' });
                 if (perm === 'granted') {
                     evalbricksDirHandle = savedHandle;
-                    await refreshSessionsFromFolder();
+                    await refreshSessionsByMode();
                 }
             }
         } catch (e) {}
