@@ -1769,12 +1769,12 @@ SESSION_TOP_BAR_HTML = """
     </div>
 </div>
 <script>
-const TOPBAR_DB_NAME = 'EvalBricksLocalDirDB';
-const TOPBAR_STORE_NAME = 'handles';
-const TOPBAR_DIR_KEY = 'evalbricksSubfolderHandle';
-const SAVED_PATHS_STORAGE_KEY = 'evalbricks_saved_paths_v1';
-const TARGET_PARENT_FOLDER = 'New Folder';
-const TARGET_SUB_FOLDER = 'evalbricks';
+const SHARED_WORKDIR_DB = 'EvalBricksWorkingDirDB';
+const SHARED_WORKDIR_STORE = 'handles';
+const SHARED_WORKDIR_KEY = 'activeEvalbricksDirHandle';
+const SHARED_WORKDIR_META_KEY = 'evalbricks_working_dir_meta_v1';
+const SHARED_SESSIONS_KEY = 'evalbricks_saved_sessions_v2';
+const SHARED_TARGET_FOLDER = 'evalbricks';
 
 (function hydrateTopBarMode() {
     const badge = document.getElementById('topBarActiveModeBadge');
@@ -1796,27 +1796,31 @@ function getTopBarModeInfo() {
     return { modeName, slug };
 }
 
-function buildSafeSessionFilename(slug) {
+function buildTopBarFilename(slug) {
     const now = new Date();
     const pad = n => String(n).padStart(2, '0');
     const stamp = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}_${pad(now.getHours())}-${pad(now.getMinutes())}-${pad(now.getSeconds())}`;
     return `evalbricks_${slug}_${stamp}.json`;
 }
 
-function openTopBarDirDB() {
+function openSharedWorkDirDB() {
     return new Promise((resolve, reject) => {
-        const req = indexedDB.open(TOPBAR_DB_NAME, 1);
-        req.onupgradeneeded = () => req.result.createObjectStore(TOPBAR_STORE_NAME);
+        const req = indexedDB.open(SHARED_WORKDIR_DB, 1);
+        req.onupgradeneeded = () => {
+            if (!req.result.objectStoreNames.contains(SHARED_WORKDIR_STORE)) {
+                req.result.createObjectStore(SHARED_WORKDIR_STORE);
+            }
+        };
         req.onsuccess = () => resolve(req.result);
         req.onerror = () => reject(req.error);
     });
 }
 
-async function getSavedHandleFromDB() {
+async function readSharedWorkDirHandle() {
     try {
-        const db = await openTopBarDirDB();
-        const tx = db.transaction(TOPBAR_STORE_NAME, 'readonly');
-        const req = tx.objectStore(TOPBAR_STORE_NAME).get(TOPBAR_DIR_KEY);
+        const db = await openSharedWorkDirDB();
+        const tx = db.transaction(SHARED_WORKDIR_STORE, 'readonly');
+        const req = tx.objectStore(SHARED_WORKDIR_STORE).get(SHARED_WORKDIR_KEY);
         return await new Promise((resolve) => {
             req.onsuccess = () => resolve(req.result || null);
             req.onerror = () => resolve(null);
@@ -1826,106 +1830,94 @@ async function getSavedHandleFromDB() {
     }
 }
 
-async function saveHandleToDB(handle) {
+async function writeSharedWorkDirHandle(handle) {
     try {
-        const db = await openTopBarDirDB();
-        const tx = db.transaction(TOPBAR_STORE_NAME, 'readwrite');
-        tx.objectStore(TOPBAR_STORE_NAME).put(handle, TOPBAR_DIR_KEY);
+        const db = await openSharedWorkDirDB();
+        const tx = db.transaction(SHARED_WORKDIR_STORE, 'readwrite');
+        tx.objectStore(SHARED_WORKDIR_STORE).put(handle, SHARED_WORKDIR_KEY);
         await new Promise((resolve) => { tx.oncomplete = resolve; });
     } catch (e) {}
 }
 
-async function clearSavedHandleFromDB() {
-    try {
-        const db = await openTopBarDirDB();
-        const tx = db.transaction(TOPBAR_STORE_NAME, 'readwrite');
-        tx.objectStore(TOPBAR_STORE_NAME).delete(TOPBAR_DIR_KEY);
-        await new Promise((resolve) => { tx.oncomplete = resolve; });
-    } catch (e) {}
-}
-
-async function ensureNewFolderEvalbricksPath(pickedHandle) {
-    const nameLower = (pickedHandle.name || '').toLowerCase();
-    if (nameLower === TARGET_SUB_FOLDER) {
-        return { dirHandle: pickedHandle, folderPath: `${TARGET_PARENT_FOLDER}/${TARGET_SUB_FOLDER}` };
+async function ensureSharedReadWrite(handle) {
+    if (!handle) return false;
+    if (typeof handle.queryPermission === 'function') {
+        const q = await handle.queryPermission({ mode: 'readwrite' });
+        if (q === 'granted') return true;
     }
-    if (nameLower === TARGET_PARENT_FOLDER.toLowerCase()) {
-        const sub = await pickedHandle.getDirectoryHandle(TARGET_SUB_FOLDER, { create: true });
-        return { dirHandle: sub, folderPath: `${TARGET_PARENT_FOLDER}/${TARGET_SUB_FOLDER}` };
+    if (typeof handle.requestPermission === 'function') {
+        const r = await handle.requestPermission({ mode: 'readwrite' });
+        return r === 'granted';
     }
-    const newFolderHandle = await pickedHandle.getDirectoryHandle(TARGET_PARENT_FOLDER, { create: true });
-    const evalbricksHandle = await newFolderHandle.getDirectoryHandle(TARGET_SUB_FOLDER, { create: true });
-    return { dirHandle: evalbricksHandle, folderPath: `${pickedHandle.name}/${TARGET_PARENT_FOLDER}/${TARGET_SUB_FOLDER}` };
+    return true;
 }
 
-async function verifyReadWrite(handle) {
-    if (!handle || !handle.queryPermission) return false;
-    let perm = await handle.queryPermission({ mode: 'readwrite' });
-    if (perm === 'granted') return true;
-    perm = await handle.requestPermission({ mode: 'readwrite' });
-    return perm === 'granted';
-}
-
-async function getOrCreateNewFolderEvalbricksHandle() {
-    if (typeof window.showDirectoryPicker !== 'function') return null;
-
-    try {
-        const savedHandle = await getSavedHandleFromDB();
-        if (savedHandle && await verifyReadWrite(savedHandle)) {
-            for await (const _ of savedHandle.entries()) { break; }
-            return { dirHandle: savedHandle, folderPath: `${TARGET_PARENT_FOLDER}/${TARGET_SUB_FOLDER}` };
+async function getLandingEvalbricksHandle() {
+    // 1. Use the evalbricks directory handle created/selected on the landing page
+    let handle = await readSharedWorkDirHandle();
+    if (handle) {
+        if ((handle.name || '').toLowerCase() !== SHARED_TARGET_FOLDER) {
+            try {
+                handle = await handle.getDirectoryHandle(SHARED_TARGET_FOLDER, { create: true });
+                await writeSharedWorkDirHandle(handle);
+            } catch (e) {}
         }
-    } catch (staleErr) {
-        await clearSavedHandleFromDB();
+        const ok = await ensureSharedReadWrite(handle);
+        if (ok) return handle;
     }
 
-    try {
-        const picked = await window.showDirectoryPicker({
-            id: 'evalbricks-new-folder-root',
-            mode: 'readwrite',
-            startIn: 'downloads'
-        });
-        const resolved = await ensureNewFolderEvalbricksPath(picked);
-        if (!await verifyReadWrite(resolved.dirHandle)) return null;
-        await saveHandleToDB(resolved.dirHandle);
-        return resolved;
-    } catch (err) {
-        return null;
+    // 2. If no handle was saved yet, prompt directly from the save click gesture
+    if (typeof window.showDirectoryPicker === 'function') {
+        try {
+            const picked = await window.showDirectoryPicker({ mode: 'readwrite' });
+            const target = (picked.name || '').toLowerCase() === SHARED_TARGET_FOLDER
+                ? picked
+                : await picked.getDirectoryHandle(SHARED_TARGET_FOLDER, { create: true });
+            const ok = await ensureSharedReadWrite(target);
+            if (!ok) return null;
+            await writeSharedWorkDirHandle(target);
+            localStorage.setItem(SHARED_WORKDIR_META_KEY, JSON.stringify({
+                folderName: target.name || SHARED_TARGET_FOLDER,
+                displayPath: (picked.name || '').toLowerCase() === SHARED_TARGET_FOLDER
+                    ? picked.name
+                    : `${picked.name}/${SHARED_TARGET_FOLDER}`,
+                updatedAt: new Date().toISOString()
+            }));
+            return target;
+        } catch (err) {
+            if (err && err.name !== 'AbortError') {
+                console.error('Directory picker error:', err);
+            }
+        }
     }
+    return null;
 }
 
-function recordSavedSessionPath(slug, modeName, filename, folderPath, bundle) {
+function mirrorSessionToLandingStorage(slug, modeName, fileName, bundle) {
     try {
-        const store = JSON.parse(localStorage.getItem(SAVED_PATHS_STORAGE_KEY) || '{"tryout":[],"practice":[],"postgame":[]}');
+        const store = JSON.parse(localStorage.getItem(SHARED_SESSIONS_KEY) || '{"tryout":[],"practice":[],"postgame":[]}');
         if (!store[slug]) store[slug] = [];
-
         const rawCount = Array.isArray(bundle.cached_raw) ? bundle.cached_raw.length : 0;
         const procCount = Array.isArray(bundle.cached_processed) ? bundle.cached_processed.length : 0;
-        const fullPath = `${folderPath}/${filename}`;
 
-        store[slug] = store[slug].filter(item => item.path !== fullPath && item.name !== filename);
+        store[slug] = store[slug].filter(item => item.name !== fileName);
         store[slug].unshift({
-            name: filename,
-            path: fullPath,
-            folderPath: folderPath,
+            name: fileName,
             mode: modeName,
-            slug: slug,
             recordCount: procCount > 0 ? procCount : rawCount,
             savedAt: bundle.saved_at || new Date().toISOString(),
             bundle: bundle
         });
-        localStorage.setItem(SAVED_PATHS_STORAGE_KEY, JSON.stringify(store));
-    } catch (e) {
-        console.warn('Failed to save session path to localStorage:', e);
-    }
+        localStorage.setItem(SHARED_SESSIONS_KEY, JSON.stringify(store));
+    } catch (e) {}
 }
 
-function downloadSessionFallback(filename, bundle) {
+function downloadJsonFallback(fileName, bundle) {
     const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = filename;
+    a.download = fileName;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
@@ -1938,54 +1930,47 @@ async function triggerTopBarSave() {
     if (feedbackEl) feedbackEl.textContent = 'Saving...';
 
     try {
-        const resolvedDir = await getOrCreateNewFolderEvalbricksHandle();
+        const dirHandle = await getLandingEvalbricksHandle();
 
         const res = await fetch(`/export-session?format=json&mode=${encodeURIComponent(slug)}`, {
             headers: { 'X-Requested-With': 'fetch' }
         });
         const payload = await res.json();
         if (!res.ok || !payload.bundle) {
-            alert(payload.error || 'Could not serialize current session.');
+            alert(payload.error || 'Could not export session data.');
             if (feedbackEl) feedbackEl.textContent = '';
             return;
         }
 
-        payload.bundle.mode = modeName;
-        payload.bundle.mode_slug = slug;
-        const filename = payload.filename || buildSafeSessionFilename(slug);
-        payload.bundle.session_name = filename;
+        const bundle = payload.bundle;
+        const fileName = payload.filename || buildTopBarFilename(slug);
+        bundle.mode = modeName;
+        bundle.mode_slug = slug;
+        bundle.session_name = fileName;
+        bundle.working_directory = (dirHandle && dirHandle.name) || SHARED_TARGET_FOLDER;
 
-        if (resolvedDir && resolvedDir.dirHandle) {
-            try {
-                const fileHandle = await resolvedDir.dirHandle.getFileHandle(filename, { create: true });
-                const writable = await fileHandle.createWritable();
-                await writable.write(JSON.stringify(payload.bundle, null, 2));
-                await writable.close();
+        mirrorSessionToLandingStorage(slug, modeName, fileName, bundle);
 
-                payload.bundle.save_path = `${resolvedDir.folderPath}/${filename}`;
-                recordSavedSessionPath(slug, modeName, filename, resolvedDir.folderPath, payload.bundle);
+        if (dirHandle) {
+            const fileHandle = await dirHandle.getFileHandle(fileName, { create: true });
+            const writable = await fileHandle.createWritable();
+            await writable.write(JSON.stringify(bundle, null, 2));
+            await writable.close();
 
-                if (feedbackEl) {
-                    feedbackEl.textContent = `✓ Saved ${payload.bundle.save_path}`;
-                    setTimeout(() => { feedbackEl.textContent = ''; }, 4000);
-                }
-                return;
-            } catch (fsErr) {
-                await clearSavedHandleFromDB();
+            if (feedbackEl) {
+                feedbackEl.textContent = `✓ Saved to ${dirHandle.name || SHARED_TARGET_FOLDER}/${fileName}`;
+                setTimeout(() => { feedbackEl.textContent = ''; }, 4000);
             }
+            return;
         }
 
-        const fallbackPath = `Downloads/${TARGET_PARENT_FOLDER}/${TARGET_SUB_FOLDER}/${filename}`;
-        payload.bundle.save_path = fallbackPath;
-        recordSavedSessionPath(slug, modeName, filename, `Downloads/${TARGET_PARENT_FOLDER}/${TARGET_SUB_FOLDER}`, payload.bundle);
-        downloadSessionFallback(filename, payload.bundle);
-
+        downloadJsonFallback(fileName, bundle);
         if (feedbackEl) {
-            feedbackEl.textContent = `✓ Saved ${fallbackPath}`;
+            feedbackEl.textContent = `✓ Downloaded ${fileName}`;
             setTimeout(() => { feedbackEl.textContent = ''; }, 4000);
         }
     } catch (err) {
-        alert('Error saving session: ' + err.message);
+        alert('Error saving session: ' + (err.message || err));
         if (feedbackEl) feedbackEl.textContent = '';
     }
 }
@@ -2019,7 +2004,6 @@ async function handleTopBarSessionUpload(event) {
 }
 </script>
 """
-
 
 LANDING_PAGE_HTML = """
 <!DOCTYPE html>
