@@ -4672,10 +4672,180 @@ ANALYTICS_PAGE_HTML = """<!DOCTYPE html>
     {% if sankey_json %}
     <div class="section-box" style="border-left: 4px solid #17a2b8; height: auto; overflow: visible; margin-bottom: 24px;">
         <h3 style="color:#17a2b8;">🌊 Player-to-Position Flow Sankey</h3>
+        <div id="sankey-drilldown-toolbar" style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 12px;">
+            <button
+                type="button"
+                id="reset-sankey-btn"
+                onclick="resetSankeyDrillDown()"
+                style="display: none; padding: 6px 12px; border-radius: 6px; border: 1px solid #cbd5e1; background: #f8fafc; color: #0f172a; font-weight: 600; cursor: pointer;"
+            >
+                ↺ Reset Sankey View
+            </button>
+            <span id="sankey-drilldown-status" style="font-size: 13px; color: #475569;">
+                Click a player node or flow on the Sankey chart to drill down to that player.
+            </span>
+        </div>
         <div id="sankey-chart-container" style="width: 100%; height: auto; min-height: 950px;"></div>
         <script>
-            const sankeyData = {{ sankey_json|safe }};
-            Plotly.newPlot('sankey-chart-container', sankeyData.data, sankeyData.layout, {responsive: true});
+            (function () {
+                const plotId = "sankey-chart-container";
+                const sankeyPayload = {{ sankey_json|safe }};
+    
+                function deepClone(obj) {
+                    return JSON.parse(JSON.stringify(obj));
+                }
+    
+                const fullTraces = deepClone(sankeyPayload.data || []);
+                const fullLayout = deepClone(sankeyPayload.layout || {});
+                let activePlayerIndex = null;
+                let activePlayerLabel = null;
+    
+                function getLabels(trace) {
+                    if (!trace) return [];
+                    if (trace.node && Array.isArray(trace.node.label)) return trace.node.label;
+                    if (Array.isArray(trace.label)) return trace.label;
+                    return [];
+                }
+    
+                function updateToolbar() {
+                    const btn = document.getElementById("reset-sankey-btn");
+                    const status = document.getElementById("sankey-drilldown-status");
+                    if (btn) {
+                        btn.style.display = activePlayerIndex !== null ? "inline-flex" : "none";
+                    }
+                    if (status) {
+                        status.textContent = activePlayerIndex !== null
+                            ? `Drilled down to ${activePlayerLabel} — click "Reset Sankey View" to restore all players.`
+                            : "Click a player node or flow on the Sankey chart to drill down to that player.";
+                    }
+                }
+    
+                function buildFilteredTraces(playerIdx) {
+                    return fullTraces.map((trace) => {
+                        if (!trace || trace.type !== "sankey" || !trace.link) {
+                            return deepClone(trace);
+                        }
+    
+                        const cloned = deepClone(trace);
+                        const labels = getLabels(fullTraces.find((t) => t && t.type === "sankey") || trace);
+                        const sources = cloned.link.source || [];
+                        const targets = cloned.link.target || [];
+    
+                        const keptLinkIndices = [];
+                        for (let i = 0; i < sources.length; i++) {
+                            if (sources[i] === playerIdx || targets[i] === playerIdx) {
+                                keptLinkIndices.push(i);
+                            }
+                        }
+    
+                        const usedNodeIndices = new Set();
+                        keptLinkIndices.forEach((idx) => {
+                            usedNodeIndices.add(sources[idx]);
+                            usedNodeIndices.add(targets[idx]);
+                        });
+    
+                        const sortedNodes = Array.from(usedNodeIndices).sort((a, b) => a - b);
+                        const indexMap = new Map(sortedNodes.map((oldIdx, newIdx) => [oldIdx, newIdx]));
+    
+                        const filteredLabels = sortedNodes.map((idx) => labels[idx]);
+                        cloned.label = filteredLabels;
+                        cloned.node = {
+                            ...(cloned.node || {}),
+                            label: filteredLabels,
+                            ...(Array.isArray(cloned.node && cloned.node.color)
+                                ? { color: sortedNodes.map((idx) => cloned.node.color[idx]) }
+                                : {}),
+                            ...(Array.isArray(cloned.node && cloned.node.customdata)
+                                ? { customdata: sortedNodes.map((idx) => cloned.node.customdata[idx]) }
+                                : {}),
+                        };
+    
+                        cloned.link = {
+                            ...cloned.link,
+                            source: keptLinkIndices.map((i) => indexMap.get(sources[i])),
+                            target: keptLinkIndices.map((i) => indexMap.get(targets[i])),
+                            value: keptLinkIndices.map((i) => (cloned.link.value || [])[i]),
+                            ...(Array.isArray(cloned.link.color)
+                                ? { color: keptLinkIndices.map((i) => cloned.link.color[i]) }
+                                : {}),
+                            ...(Array.isArray(cloned.link.customdata)
+                                ? { customdata: keptLinkIndices.map((i) => cloned.link.customdata[i]) }
+                                : {}),
+                        };
+    
+                        return cloned;
+                    });
+                }
+    
+                function applyPlayerDrillDown(playerIdx) {
+                    const baseTrace = fullTraces.find((t) => t && t.type === "sankey");
+                    const labels = getLabels(baseTrace);
+                    if (typeof playerIdx !== "number" || playerIdx < 0 || playerIdx >= labels.length) {
+                        return;
+                    }
+    
+                    activePlayerIndex = playerIdx;
+                    activePlayerLabel = labels[playerIdx] || `Player ${playerIdx + 1}`;
+                    updateToolbar();
+    
+                    Plotly.react(plotId, buildFilteredTraces(playerIdx), deepClone(fullLayout), { responsive: true });
+                }
+    
+                window.resetSankeyDrillDown = function resetSankeyDrillDown() {
+                    activePlayerIndex = null;
+                    activePlayerLabel = null;
+                    updateToolbar();
+                    Plotly.react(plotId, deepClone(fullTraces), deepClone(fullLayout), { responsive: true });
+                };
+    
+                function attachClickListener() {
+                    const plotEl = document.getElementById(plotId);
+                    if (!plotEl || typeof plotEl.on !== "function") return;
+    
+                    plotEl.on("plotly_click", (eventData) => {
+                        if (!eventData || !Array.isArray(eventData.points) || !eventData.points.length) return;
+                        const pt = eventData.points[0];
+                        const baseTrace = fullTraces.find((t) => t && t.type === "sankey");
+                        const labels = getLabels(baseTrace);
+    
+                        // Node click vs link click
+                        if (typeof pt.pointNumber === "number" && !pt.source) {
+                            const clickedNodeIdx =
+                                activePlayerIndex !== null
+                                    ? (() => {
+                                          const filteredTrace = buildFilteredTraces(activePlayerIndex).find(
+                                              (t) => t && t.type === "sankey"
+                                          );
+                                          const filteredLabels = getLabels(filteredTrace);
+                                          const clickedLabel = filteredLabels[pt.pointNumber];
+                                          return labels.indexOf(clickedLabel);
+                                      })()
+                                    : pt.pointNumber;
+    
+                            if (clickedNodeIdx >= 0 && /player/i.test(String(labels[clickedNodeIdx] || ""))) {
+                                applyPlayerDrillDown(clickedNodeIdx);
+                            }
+                        } else if (pt.source && typeof pt.source.pointNumber === "number") {
+                            const srcLabel = pt.source.label || labels[pt.source.pointNumber];
+                            const tgtLabel = pt.target && (pt.target.label || labels[pt.target.pointNumber]);
+                            const matchedLabel = /player/i.test(String(srcLabel || ""))
+                                ? srcLabel
+                                : /player/i.test(String(tgtLabel || ""))
+                                    ? tgtLabel
+                                    : null;
+                            if (matchedLabel) {
+                                const origIdx = labels.indexOf(matchedLabel);
+                                if (origIdx >= 0) applyPlayerDrillDown(origIdx);
+                            }
+                        }
+                    });
+                }
+    
+                Plotly.newPlot(plotId, deepClone(fullTraces), deepClone(fullLayout), { responsive: true }).then(() => {
+                    attachClickListener();
+                    updateToolbar();
+                });
+            })();
         </script>
     </div>
     {% endif %}
