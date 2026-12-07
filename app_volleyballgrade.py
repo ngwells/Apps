@@ -3182,7 +3182,6 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
             --eb-blue-hover: #1d4ed8;
             --eb-cyan: #38bdf8;
             --eb-emerald: #10b981;
-            --eb-amber: #f59e0b;
             --eb-red: #ef4444;
             --eb-text: #f8fafc;
             --eb-muted: #94a3b8;
@@ -3207,7 +3206,7 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
         }
 
         .pg-container {
-            max-width: 1200px;
+            max-width: 960px;
             width: 100%;
             margin: 16px auto 40px auto;
             min-width: 0;
@@ -3227,7 +3226,7 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
         }
 
         .pg-header-info {
-            flex: 1 1 320px;
+            flex: 1 1 300px;
             min-width: 0;
         }
 
@@ -3277,7 +3276,7 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
             flex-wrap: wrap;
             align-items: center;
             gap: 10px;
-            flex: 1 1 280px;
+            flex: 1 1 260px;
             justify-content: flex-end;
             min-width: 0;
         }
@@ -3294,8 +3293,8 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
         }
 
         .pg-session-input {
-            flex: 1 1 190px;
-            min-width: 160px;
+            flex: 1 1 180px;
+            min-width: 150px;
         }
 
         .pg-input:focus {
@@ -3336,6 +3335,18 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
             background: var(--eb-blue-hover);
         }
 
+        .pg-btn-audio {
+            background: rgba(56, 189, 248, 0.16);
+            color: var(--eb-cyan);
+            border: 1px solid rgba(56, 189, 248, 0.45);
+        }
+
+        .pg-btn-audio.is-recording {
+            background: rgba(239, 68, 68, 0.24);
+            color: #fca5a5;
+            border-color: rgba(239, 68, 68, 0.65);
+        }
+
         .pg-btn-save {
             background: var(--eb-emerald);
             color: #06281e;
@@ -3371,30 +3382,6 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
             min-width: 0;
         }
 
-        .pg-card-header-row {
-            display: flex;
-            justify-content: space-between;
-            align-items: flex-start;
-            flex-wrap: wrap;
-            gap: 10px;
-            margin-bottom: 12px;
-        }
-
-        .pg-video-heading {
-            margin: 0;
-            font-size: clamp(15px, 2.2vw, 17px);
-            flex: 1 1 200px;
-            min-width: 0;
-            overflow-wrap: anywhere;
-            word-break: break-word;
-        }
-
-        .pg-grid {
-            display: grid;
-            grid-template-columns: minmax(0, 1fr);
-            gap: 16px;
-        }
-
         @media (min-width: 900px) {
             body {
                 padding: 16px;
@@ -3405,10 +3392,6 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
             .pg-header-card,
             .pg-card {
                 padding: 22px;
-            }
-            .pg-grid {
-                grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
-                gap: 18px;
             }
         }
 
@@ -3447,6 +3430,19 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
             margin-top: 12px;
         }
 
+        .pg-audio-status {
+            margin-top: 10px;
+            padding: 9px 12px;
+            border-radius: 8px;
+            background: var(--eb-surface-alt);
+            border: 1px solid rgba(148, 163, 184, 0.18);
+            font-size: 12.5px;
+            color: var(--eb-muted);
+            line-height: 1.45;
+            overflow-wrap: anywhere;
+            word-break: break-word;
+        }
+
         .pg-form-row {
             display: grid;
             grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -3483,12 +3479,6 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
             border-color: var(--eb-cyan);
         }
 
-        #pg-annotations-list {
-            max-height: 620px;
-            overflow-y: auto;
-            padding-right: 2px;
-        }
-
         .pg-notation-item {
             background: var(--eb-surface-alt);
             border: 1px solid rgba(148, 163, 184, 0.16);
@@ -3502,53 +3492,16 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
             word-break: break-word;
         }
 
-        .pg-notation-text {
-            white-space: pre-wrap;
-            overflow-wrap: anywhere;
-            word-break: break-word;
-        }
-
-        .pg-time-link {
+        .pg-time-badge {
             color: var(--eb-cyan);
             font-weight: 700;
-            cursor: pointer;
             margin-right: 8px;
-            text-decoration: none;
             display: inline-block;
             overflow-wrap: anywhere;
         }
 
-        .pg-time-link:hover {
-            text-decoration: underline;
-        }
-
-        .pg-local-notice {
-            background: rgba(56, 189, 248, 0.1);
-            border: 1px solid rgba(56, 189, 248, 0.3);
-            color: #bae6fd;
-            border-radius: 10px;
-            padding: 11px 14px;
-            font-size: 12.5px;
-            line-height: 1.45;
-            margin-bottom: 14px;
-            overflow-wrap: anywhere;
-            word-break: break-word;
-        }
-
-        .pg-reattach-banner {
-            display: none;
-            background: rgba(245, 158, 11, 0.14);
-            border: 1px solid rgba(245, 158, 11, 0.45);
-            color: #fde68a;
-            border-radius: 10px;
-            padding: 12px 14px;
-            font-size: 13px;
-            line-height: 1.45;
-            margin-bottom: 12px;
-            align-items: center;
-            justify-content: space-between;
-            flex-wrap: wrap;
-            gap: 10px;
+        .pg-notation-text {
+            white-space: pre-wrap;
             overflow-wrap: anywhere;
             word-break: break-word;
         }
@@ -3558,21 +3511,6 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
             flex-wrap: wrap;
             gap: 10px;
             align-items: center;
-        }
-
-        .pg-file-input {
-            color: var(--eb-muted);
-            font-size: 13px;
-            max-width: 100%;
-            min-width: 0;
-        }
-
-        #pg-video-player {
-            width: 100%;
-            max-width: 100%;
-            border-radius: 10px;
-            background: #020617;
-            max-height: 440px;
         }
 
         #pg-status-banner {
@@ -3601,12 +3539,6 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
             .pg-form-row {
                 grid-template-columns: minmax(0, 1fr);
             }
-            #pg-video-player {
-                max-height: 250px;
-            }
-            #pg-annotations-list {
-                max-height: 380px;
-            }
         }
     </style>
 </head>
@@ -3616,12 +3548,12 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
     <div class="pg-container" id="postgame-workspace" data-video-filename="{{ video_filename or '' }}">
         <div class="pg-header-card">
             <div class="pg-header-info">
-                <span class="pg-badge">Post Game Mode • Local Video + Cloud Notations</span>
-                <h1 class="pg-title">Match Film & Tactical Notation Studio</h1>
+                <span class="pg-badge">Post Game Mode • Annotations List + Audio (±2s Pad)</span>
+                <h1 class="pg-title">Match Notation Log</h1>
                 <div class="pg-meta">
                     Active Video: <strong id="pg-active-video">{{ video_filename or "None selected" }}</strong>
-                    &nbsp;|&nbsp;
-                    Notations in Video Session: <strong id="pg-notations-count">{{ annotations|length if annotations else 0 }}</strong>
+                     | 
+                    Annotations: <strong id="pg-notations-count">{{ annotations|length if annotations else 0 }}</strong>
                 </div>
             </div>
             <div class="pg-save-bar">
@@ -3639,26 +3571,29 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
 
         <div id="pg-status-banner"></div>
 
-        <div class="pg-local-notice">
-            <strong>Local Browser Playback (Zero Server Upload):</strong> Large match videos (4 GB–15 GB+) play directly from your device in the browser via <code>URL.createObjectURL()</code> without uploading gigabytes of video to the server. Only lightweight timestamped notations and session metadata are saved to the backend/database.
-        </div>
-
         {% if not video_filename %}
         <div class="pg-card">
-            <h2 style="margin: 0 0 8px 0; font-size: 18px; overflow-wrap: anywhere;">Open Local Match Video</h2>
-            <p class="pg-meta" style="margin: 0 0 16px 0;">
-                Pick a local video file from your device or computer to play it immediately in the browser and log notations. No video bytes are sent to the server.
+            <h2 style="margin: 0 0 8px 0; font-size: 18px; overflow-wrap: anywhere;">Select Video Name for Annotations</h2>
+            <p class="pg-meta" style="margin: 0 0 14px 0;">
+                Choose a video file name (no video upload or player pane) or open an existing saved annotation session below.
             </p>
 
             <div class="pg-picker-row">
                 <input
                     type="file"
-                    id="pg-local-video-picker"
-                    class="pg-file-input"
+                    id="pg-video-name-picker"
+                    class="pg-input"
                     accept="video/*,.mp4,.webm,.ogg,.mov,.m4v,.avi,.mkv,.wmv,.flv,.3gp,.mpeg,.mpg,.ogv"
                 />
-                <button type="button" id="pg-open-local-video-btn" class="pg-btn pg-btn-primary">
-                    Load Local Video
+                <input
+                    type="text"
+                    id="pg-manual-video-name"
+                    class="pg-input"
+                    style="flex: 1 1 200px;"
+                    placeholder="Or type video filename (e.g., set1_match.mp4)..."
+                />
+                <button type="button" class="pg-btn pg-btn-primary" onclick="startVideoAnnotations()">
+                    Open Annotations
                 </button>
             </div>
 
@@ -3667,7 +3602,7 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
                     <thead>
                         <tr>
                             <th>Video File</th>
-                            <th>Notations Saved</th>
+                            <th>Annotations</th>
                             <th>Action</th>
                         </tr>
                     </thead>
@@ -3675,21 +3610,14 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
                         {% for item in postgame_sessions or [] %}
                         <tr>
                             <td><strong>{{ item.filename }}</strong></td>
-                            <td>{{ item.notations_count }} notation{{ 's' if item.notations_count != 1 else '' }}</td>
+                            <td>{{ item.notations_count }} annotation{{ 's' if item.notations_count != 1 else '' }}</td>
                             <td>
-                                <button
-                                    type="button"
-                                    class="pg-btn pg-btn-primary"
-                                    data-open-filename="{{ item.filename }}"
-                                    onclick="openVideoSession(this.dataset.openFilename)"
-                                >
-                                    Open Session
-                                </button>
+                                <a href="/postgame-mode?video={{ item.filename }}" class="pg-btn pg-btn-primary">Open</a>
                             </td>
                         </tr>
                         {% else %}
                         <tr>
-                            <td colspan="3" style="color: var(--eb-muted); font-style: italic;">No saved Post-Game video notation sessions yet. Pick a local video above to start.</td>
+                            <td colspan="3" style="color: var(--eb-muted); font-style: italic;">No saved annotation sessions yet.</td>
                         </tr>
                         {% endfor %}
                     </tbody>
@@ -3697,95 +3625,80 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
             </div>
         </div>
         {% else %}
-        <div class="pg-grid">
-            <div class="pg-card">
-                <div class="pg-card-header-row">
-                    <h2 class="pg-video-heading">{{ video_filename }}</h2>
-                    <button type="button" class="pg-btn pg-btn-secondary" onclick="returnToVideoSelector()">Choose Another Video</button>
-                </div>
-
-                <div id="pg-reattach-banner" class="pg-reattach-banner">
-                    <span>
-                        Select local file <strong>{{ video_filename }}</strong> from your device to attach it to the player (bypasses server upload).
-                    </span>
-                    <label class="pg-btn pg-btn-primary" style="cursor: pointer; margin: 0;">
-                        Select Local File
-                        <input
-                            type="file"
-                            id="pg-reattach-file-input"
-                            accept="video/*,.mp4,.webm,.ogg,.mov,.m4v,.avi,.mkv,.wmv,.flv,.3gp,.mpeg,.mpg,.ogv"
-                            style="display: none;"
-                        />
-                    </label>
-                </div>
-
-                <video
-                    id="pg-video-player"
-                    controls
-                    playsinline
-                    webkit-playsinline
-                ></video>
-
-                <div class="pg-controls-row">
-                    <button type="button" class="pg-btn pg-btn-primary" onclick="setPgStartTime()">Set Start Time</button>
-                    <button type="button" class="pg-btn pg-btn-primary" onclick="setPgEndTime()">Set End Time</button>
-                    <button type="button" class="pg-btn pg-btn-danger" onclick="clearPgAnnotations()">Clear Notations</button>
-                </div>
-
-                <div class="pg-form-row">
-                    <div>
-                        <label class="pg-label" for="pg-start-time">Start Time (sec)</label>
-                        <input type="number" step="0.1" id="pg-start-time" class="pg-input" style="width: 100%;" value="0.0" />
-                    </div>
-                    <div>
-                        <label class="pg-label" for="pg-end-time">End Time (sec)</label>
-                        <input type="number" step="0.1" id="pg-end-time" class="pg-input" style="width: 100%;" value="0.0" />
-                    </div>
-                </div>
-
-                <div style="margin-top: 12px;">
-                    <label class="pg-label" for="pg-notation-text">Notation</label>
-                    <textarea id="pg-notation-text" rows="3" class="pg-textarea" placeholder="Enter post-game tactical note, play breakdown, or player observation..."></textarea>
-                </div>
-
-                <button type="button" class="pg-btn pg-btn-primary" style="width: 100%; margin-top: 12px;" onclick="savePgNotation()">
-                    Save Notation
-                </button>
+        <div class="pg-card">
+            <div style="display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 10px;">
+                <h2 style="margin: 0; font-size: 18px; overflow-wrap: anywhere;">{{ video_filename }}</h2>
+                <a href="/postgame-mode" class="pg-btn pg-btn-secondary">Change Video</a>
             </div>
 
-            <div class="pg-card">
-                <h2 style="margin: 0 0 12px 0; font-size: 17px; overflow-wrap: anywhere;">
-                    Video Notations (<span id="pg-list-count">{{ annotations|length if annotations else 0 }}</span>)
-                </h2>
-                <div id="pg-annotations-list">
-                    {% for note in annotations or [] %}
-                    <div class="pg-notation-item">
-                        <a class="pg-time-link" onclick="seekPgVideo({{ note.start_time }})">[{{ note.start_time }}s - {{ note.end_time }}s]</a>
-                        <span class="pg-notation-text">{{ note.text }}</span>
-                    </div>
-                    {% else %}
-                    <p style="color: var(--eb-muted); font-style: italic; overflow-wrap: anywhere;">No notations saved for this video yet.</p>
-                    {% endfor %}
+            <div class="pg-controls-row">
+                <button type="button" id="pg-audio-toggle-btn" class="pg-btn pg-btn-audio" onclick="togglePgAudioCapture()">
+                    Start Audio Capture (+2s Pad)
+                </button>
+                <button type="button" class="pg-btn pg-btn-primary" onclick="setPgStartTime()">Set Start (-2s)</button>
+                <button type="button" class="pg-btn pg-btn-primary" onclick="setPgEndTime()">Set End (+2s)</button>
+                <button type="button" class="pg-btn pg-btn-danger" onclick="clearPgAnnotations()">Clear Annotations</button>
+            </div>
+
+            <div id="pg-audio-status" class="pg-audio-status">
+                Audio idle • Captures speech start/end with <strong>±2.0s padding</strong>.
+            </div>
+
+            <div class="pg-form-row">
+                <div>
+                    <label class="pg-label" for="pg-start-time">Start Time (sec)</label>
+                    <input type="number" step="0.1" id="pg-start-time" class="pg-input" style="width: 100%;" value="0.0" />
                 </div>
+                <div>
+                    <label class="pg-label" for="pg-end-time">End Time (sec)</label>
+                    <input type="number" step="0.1" id="pg-end-time" class="pg-input" style="width: 100%;" value="0.0" />
+                </div>
+            </div>
+
+            <div style="margin-top: 12px;">
+                <label class="pg-label" for="pg-notation-text">Annotation / Transcript</label>
+                <textarea id="pg-notation-text" rows="3" class="pg-textarea" placeholder="Speak with Start Audio Capture or enter annotation text..."></textarea>
+            </div>
+
+            <button type="button" class="pg-btn pg-btn-primary" style="width: 100%; margin-top: 12px;" onclick="savePgNotation()">
+                Save Annotation
+            </button>
+        </div>
+
+        <div class="pg-card">
+            <h2 style="margin: 0 0 12px 0; font-size: 17px; overflow-wrap: anywhere;">
+                Saved Annotations (<span id="pg-list-count">{{ annotations|length if annotations else 0 }}</span>)
+            </h2>
+            <div id="pg-annotations-list">
+                {% for note in annotations or [] %}
+                <div class="pg-notation-item">
+                    <span class="pg-time-badge">[{{ note.start_time }}s - {{ note.end_time }}s]</span>
+                    <span class="pg-notation-text">{{ note.text }}</span>
+                </div>
+                {% else %}
+                <p style="color: var(--eb-muted); font-style: italic; overflow-wrap: anywhere;">No annotations saved for this video yet.</p>
+                {% endfor %}
             </div>
         </div>
         {% endif %}
     </div>
 
     <script>
-        const PG_BLOB_STORE = window.__EB_PG_BLOB_STORE__ || (window.__EB_PG_BLOB_STORE__ = new Map());
-        let activeObjectUrl = null;
+        const PG_AUDIO_PADDING_SEC = 2.0;
+        let pgElapsedTimer = null;
+        let pgClockSec = 0.0;
+
+        let pgRecognizer = null;
+        let pgIsListening = false;
+        let pgSpeechStartSec = null;
+        let pgSpeechEndSec = null;
+        let pgFinalTranscript = "";
+        let pgInterimTranscript = "";
+        let pgBaseNotationText = "";
 
         function getPgVideoFilename() {
             const root = document.getElementById("postgame-workspace");
             return root ? (root.dataset.videoFilename || "").trim() : "";
-        }
-
-        function setPgVideoFilename(name) {
-            const root = document.getElementById("postgame-workspace");
-            if (root) root.dataset.videoFilename = name || "";
-            const activeEl = document.getElementById("pg-active-video");
-            if (activeEl) activeEl.textContent = name || "None selected";
         }
 
         function updatePgNotationCount(count) {
@@ -3806,112 +3719,207 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
             banner.textContent = message;
         }
 
-        function revokePreviousObjectUrl() {
-            if (activeObjectUrl) {
+        function setPgAudioStatus(message) {
+            const el = document.getElementById("pg-audio-status");
+            if (el) el.innerHTML = message;
+        }
+
+        function startVideoAnnotations() {
+            const picker = document.getElementById("pg-video-name-picker");
+            const manualInput = document.getElementById("pg-manual-video-name");
+            let chosenName = manualInput ? manualInput.value.trim() : "";
+            if (!chosenName && picker && picker.files && picker.files.length) {
+                chosenName = picker.files[0].name;
+            }
+            if (!chosenName) {
+                setPgBanner("Choose a video file or enter a video filename first.", false);
+                return;
+            }
+            window.location.href = `/postgame-mode?video=${encodeURIComponent(chosenName)}`;
+        }
+
+        function startElapsedClock() {
+            stopElapsedClock();
+            pgElapsedTimer = setInterval(() => {
+                pgClockSec += 0.1;
+                if (pgIsListening) {
+                    pgSpeechEndSec = pgClockSec;
+                    applyPaddedAudioRange(pgSpeechStartSec, pgSpeechEndSec);
+                }
+            }, 100);
+        }
+
+        function stopElapsedClock() {
+            if (pgElapsedTimer) {
+                clearInterval(pgElapsedTimer);
+                pgElapsedTimer = null;
+            }
+        }
+
+        function applyPaddedAudioRange(startRawSec, endRawSec) {
+            const startInput = document.getElementById("pg-start-time");
+            const endInput = document.getElementById("pg-end-time");
+            const safeStart = Math.max(0, (Number(startRawSec) || 0) - PG_AUDIO_PADDING_SEC);
+            const safeEnd = Math.max(safeStart, (Number(endRawSec) || safeStart) + PG_AUDIO_PADDING_SEC);
+            if (startInput) startInput.value = safeStart.toFixed(1);
+            if (endInput) endInput.value = safeEnd.toFixed(1);
+        }
+
+        function syncNotationTextareaWithCapture() {
+            const textarea = document.getElementById("pg-notation-text");
+            if (!textarea) return;
+            const spoken = `${pgFinalTranscript} ${pgInterimTranscript}`.trim();
+            if (!spoken) return;
+            textarea.value = pgBaseNotationText
+                ? `${pgBaseNotationText} ${spoken}`.trim()
+                : spoken;
+        }
+
+        function stopPgAudioCapture(finalize = true) {
+            pgIsListening = false;
+            stopElapsedClock();
+            const btn = document.getElementById("pg-audio-toggle-btn");
+            if (btn) {
+                btn.classList.remove("is-recording");
+                btn.textContent = "Start Audio Capture (+2s Pad)";
+            }
+
+            if (pgRecognizer) {
                 try {
-                    URL.revokeObjectURL(activeObjectUrl);
+                    pgRecognizer.stop();
                 } catch (_) {}
-                activeObjectUrl = null;
+            }
+
+            if (finalize && pgSpeechStartSec !== null) {
+                const endCandidate = pgSpeechEndSec !== null
+                    ? Math.max(pgSpeechStartSec, pgSpeechEndSec)
+                    : Math.max(pgSpeechStartSec, pgClockSec);
+                applyPaddedAudioRange(pgSpeechStartSec, endCandidate);
+                syncNotationTextareaWithCapture();
+                const startVal = document.getElementById("pg-start-time")?.value || "0.0";
+                const endVal = document.getElementById("pg-end-time")?.value || "0.0";
+                setPgAudioStatus(`Audio capture finalized with <strong>±${PG_AUDIO_PADDING_SEC.toFixed(1)}s</strong> padding → <strong>${startVal}s – ${endVal}s</strong>.`);
             }
         }
 
-        function attachLocalFileToPlayer(file) {
-            const video = document.getElementById("pg-video-player");
-            if (!file || !video) return;
+        function togglePgAudioCapture() {
+            if (pgIsListening) {
+                stopPgAudioCapture(true);
+                return;
+            }
 
-            revokePreviousObjectUrl();
-            const blobUrl = URL.createObjectURL(file);
-            activeObjectUrl = blobUrl;
-            PG_BLOB_STORE.set(file.name, file);
+            const SpeechRecognitionCtor = window.SpeechRecognition || window.webkitSpeechRecognition;
+            const existingStart = parseFloat(document.getElementById("pg-start-time")?.value || "0");
+            pgClockSec = Number.isFinite(existingStart) && existingStart > 0 ? existingStart : 0.0;
+            pgSpeechStartSec = pgClockSec;
+            pgSpeechEndSec = pgClockSec;
+            pgFinalTranscript = "";
+            pgInterimTranscript = "";
 
-            video.src = blobUrl;
-            video.load();
+            const textarea = document.getElementById("pg-notation-text");
+            pgBaseNotationText = textarea ? textarea.value.trim() : "";
 
-            const reattachBanner = document.getElementById("pg-reattach-banner");
-            if (reattachBanner) reattachBanner.style.display = "none";
+            applyPaddedAudioRange(pgSpeechStartSec, pgSpeechEndSec);
+            startElapsedClock();
 
-            const sizeLabel = file.size >= 1024 ** 3
-                ? `${(file.size / (1024 ** 3)).toFixed(2)} GB`
-                : `${(file.size / (1024 ** 2)).toFixed(1)} MB`;
-            setPgBanner(`Loaded local video "${file.name}" (${sizeLabel}) directly in browser — 0 MB uploaded to server.`, true);
-        }
-
-        function openVideoSession(filename) {
-            if (!filename) return;
-            window.location.href = `/postgame-mode?video=${encodeURIComponent(filename)}`;
-        }
-
-        function returnToVideoSelector() {
-            revokePreviousObjectUrl();
-            window.location.href = "/postgame-mode";
-        }
-
-        (function initLocalPostGameVideo() {
-            const picker = document.getElementById("pg-local-video-picker");
-            const openBtn = document.getElementById("pg-open-local-video-btn");
-
-            function launchSelectedLocalFile() {
-                if (!picker || !picker.files || !picker.files.length) {
-                    setPgBanner("Please choose a local video file first.", false);
-                    return;
+            if (!SpeechRecognitionCtor) {
+                pgIsListening = true;
+                const btn = document.getElementById("pg-audio-toggle-btn");
+                if (btn) {
+                    btn.classList.add("is-recording");
+                    btn.textContent = "Stop Audio Capture (+2s Pad)";
                 }
-                const file = picker.files[0];
-                PG_BLOB_STORE.set(file.name, file);
-                setPgVideoFilename(file.name);
-                window.location.href = `/postgame-mode?video=${encodeURIComponent(file.name)}`;
+                setPgAudioStatus(`Speech API unavailable; tracking elapsed audio window with <strong>±${PG_AUDIO_PADDING_SEC.toFixed(1)}s</strong> padding.`);
+                return;
             }
 
-            if (openBtn) {
-                openBtn.addEventListener("click", launchSelectedLocalFile);
-            }
-            if (picker) {
-                picker.addEventListener("change", function () {
-                    if (picker.files && picker.files.length) {
-                        PG_BLOB_STORE.set(picker.files[0].name, picker.files[0]);
+            try {
+                const recognizer = new SpeechRecognitionCtor();
+                pgRecognizer = recognizer;
+                recognizer.continuous = true;
+                recognizer.interimResults = true;
+                recognizer.lang = navigator.language || "en-US";
+
+                recognizer.onstart = function () {
+                    pgIsListening = true;
+                    const btn = document.getElementById("pg-audio-toggle-btn");
+                    if (btn) {
+                        btn.classList.add("is-recording");
+                        btn.textContent = "Stop Audio Capture (+2s Pad)";
                     }
-                });
-            }
+                    setPgAudioStatus(`Listening for speech (applying <strong>±${PG_AUDIO_PADDING_SEC.toFixed(1)}s</strong> padding)...`);
+                };
 
-            const currentFilename = getPgVideoFilename();
-            const videoPlayer = document.getElementById("pg-video-player");
-            const reattachInput = document.getElementById("pg-reattach-file-input");
-            const reattachBanner = document.getElementById("pg-reattach-banner");
-
-            if (videoPlayer) {
-                videoPlayer.addEventListener("error", function () {
-                    const errCode = videoPlayer.error ? videoPlayer.error.code : 0;
-                    const reasonMap = {
-                        1: "Video loading was aborted.",
-                        2: "A network/stream read issue occurred while reading the video.",
-                        3: "The browser could not decode this video stream (unsupported codec or corrupted frame).",
-                        4: "This video format or codec is not supported by your browser/device player (try H.264/AAC .mp4).",
-                    };
-                    const detail = reasonMap[errCode] || "Unable to play this video file in the browser.";
-                    setPgBanner(`${detail} (Error code ${errCode || "unknown"})`, false);
-                });
-            }
-
-            if (reattachInput) {
-                reattachInput.addEventListener("change", function () {
-                    if (reattachInput.files && reattachInput.files.length) {
-                        const chosen = reattachInput.files[0];
-                        if (currentFilename && chosen.name !== currentFilename) {
-                            setPgBanner(`Selected "${chosen.name}" (expected "${currentFilename}"). Loading local file anyway.`, true);
+                recognizer.onresult = function (event) {
+                    let interim = "";
+                    let finalChunk = "";
+                    for (let i = event.resultIndex; i < event.results.length; i++) {
+                        const transcript = event.results[i][0]?.transcript || "";
+                        if (event.results[i].isFinal) {
+                            finalChunk += transcript + " ";
+                        } else {
+                            interim += transcript + " ";
                         }
-                        attachLocalFileToPlayer(chosen);
                     }
-                });
-            }
 
-            if (currentFilename && videoPlayer) {
-                const cachedFile = PG_BLOB_STORE.get(currentFilename);
-                if (cachedFile) {
-                    attachLocalFileToPlayer(cachedFile);
-                } else if (reattachBanner) {
-                    reattachBanner.style.display = "flex";
-                }
+                    if (finalChunk.trim()) {
+                        pgFinalTranscript = `${pgFinalTranscript} ${finalChunk.trim()}`.trim();
+                    }
+                    pgInterimTranscript = interim.trim();
+
+                    pgSpeechEndSec = Math.max(pgSpeechStartSec ?? 0, pgClockSec);
+                    applyPaddedAudioRange(pgSpeechStartSec, pgSpeechEndSec);
+                    syncNotationTextareaWithCapture();
+
+                    const startVal = document.getElementById("pg-start-time")?.value || "0.0";
+                    const endVal = document.getElementById("pg-end-time")?.value || "0.0";
+                    setPgAudioStatus(`Capturing speech • Padded window: <strong>${startVal}s – ${endVal}s</strong> (±${PG_AUDIO_PADDING_SEC.toFixed(1)}s).`);
+                };
+
+                recognizer.onerror = function (event) {
+                    const errName = event && event.error ? event.error : "unknown";
+                    if (errName === "no-speech") {
+                        pgSpeechEndSec = Math.max(pgSpeechStartSec ?? 0, pgClockSec);
+                        applyPaddedAudioRange(pgSpeechStartSec, pgSpeechEndSec);
+                        setPgAudioStatus(`No speech detected; kept padded range <strong>${document.getElementById("pg-start-time")?.value || "0.0"}s – ${document.getElementById("pg-end-time")?.value || "0.0"}s</strong>.`);
+                        return;
+                    }
+                    setPgBanner(`Audio capture error (${errName}). You can still edit timestamps and text manually.`, false);
+                    stopPgAudioCapture(false);
+                };
+
+                recognizer.onend = function () {
+                    if (pgIsListening) {
+                        stopPgAudioCapture(true);
+                    }
+                };
+
+                recognizer.start();
+            } catch (err) {
+                setPgBanner(`Unable to start audio capture: ${err && err.message ? err.message : String(err)}`, false);
+                stopPgAudioCapture(false);
             }
-        })();
+        }
+
+        function setPgStartTime() {
+            const input = document.getElementById("pg-start-time");
+            if (input) {
+                const currentVal = parseFloat(input.value || "0") || 0;
+                input.value = Math.max(0, currentVal - PG_AUDIO_PADDING_SEC).toFixed(1);
+            }
+        }
+
+        function setPgEndTime() {
+            const startInput = document.getElementById("pg-start-time");
+            const endInput = document.getElementById("pg-end-time");
+            if (endInput) {
+                const baseVal = Math.max(
+                    parseFloat(endInput.value || "0") || 0,
+                    parseFloat(startInput?.value || "0") || 0
+                );
+                endInput.value = (baseVal + PG_AUDIO_PADDING_SEC).toFixed(1);
+            }
+        }
 
         function renderPgAnnotations(annotations) {
             const container = document.getElementById("pg-annotations-list");
@@ -3926,7 +3934,7 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
                 empty.style.color = "#94a3b8";
                 empty.style.fontStyle = "italic";
                 empty.style.overflowWrap = "anywhere";
-                empty.textContent = "No notations saved for this video yet.";
+                empty.textContent = "No annotations saved for this video yet.";
                 container.appendChild(empty);
                 return;
             }
@@ -3935,45 +3943,25 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
                 const item = document.createElement("div");
                 item.className = "pg-notation-item";
 
-                const link = document.createElement("a");
-                link.className = "pg-time-link";
-                link.textContent = `[${note.start_time}s - ${note.end_time}s]`;
-                link.addEventListener("click", () => seekPgVideo(parseFloat(note.start_time || "0")));
+                const badge = document.createElement("span");
+                badge.className = "pg-time-badge";
+                badge.textContent = `[${note.start_time}s - ${note.end_time}s]`;
 
                 const body = document.createElement("span");
                 body.className = "pg-notation-text";
                 body.textContent = String(note.text || "");
 
-                item.appendChild(link);
+                item.appendChild(badge);
                 item.appendChild(body);
                 container.appendChild(item);
             });
         }
 
-        function seekPgVideo(seconds) {
-            const video = document.getElementById("pg-video-player");
-            if (!video) return;
-            if (!video.src) {
-                setPgBanner("Select your local video file first to play and jump to timestamps.", false);
-                return;
-            }
-            video.currentTime = Number(seconds) || 0;
-            video.play().catch(() => {});
-        }
-
-        function setPgStartTime() {
-            const video = document.getElementById("pg-video-player");
-            const input = document.getElementById("pg-start-time");
-            if (video && input) input.value = video.currentTime.toFixed(1);
-        }
-
-        function setPgEndTime() {
-            const video = document.getElementById("pg-video-player");
-            const input = document.getElementById("pg-end-time");
-            if (video && input) input.value = video.currentTime.toFixed(1);
-        }
-
         async function savePgNotation() {
+            if (pgIsListening) {
+                stopPgAudioCapture(true);
+            }
+
             const videoFilename = getPgVideoFilename();
             const startInput = document.getElementById("pg-start-time");
             const endInput = document.getElementById("pg-end-time");
@@ -3992,11 +3980,17 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
             });
             const data = await res.json();
             if (res.ok && data && data.success) {
+                pgFinalTranscript = "";
+                pgInterimTranscript = "";
+                pgBaseNotationText = "";
+                pgSpeechStartSec = null;
+                pgSpeechEndSec = null;
+                pgClockSec = 0.0;
                 if (textInput) textInput.value = "";
                 renderPgAnnotations(data.annotations || []);
-                setPgBanner(`Saved notation (${data.notations_count} in this video session).`, true);
+                setPgBanner(`Saved annotation (${data.notations_count} total).`, true);
             } else {
-                setPgBanner((data && data.error) || "Could not save notation.", false);
+                setPgBanner((data && data.error) || "Could not save annotation.", false);
             }
         }
 
@@ -4013,9 +4007,9 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
             const data = await res.json();
             if (res.ok && data && data.success) {
                 renderPgAnnotations([]);
-                setPgBanner("Cleared all notations for this video session.", true);
+                setPgBanner("Cleared all annotations for this video.", true);
             } else {
-                setPgBanner((data && data.error) || "Could not clear notations.", false);
+                setPgBanner((data && data.error) || "Could not clear annotations.", false);
             }
         }
 
