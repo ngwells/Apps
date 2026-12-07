@@ -3182,6 +3182,7 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
             --eb-blue-hover: #1d4ed8;
             --eb-cyan: #38bdf8;
             --eb-emerald: #10b981;
+            --eb-amber: #f59e0b;
             --eb-red: #ef4444;
             --eb-text: #f8fafc;
             --eb-muted: #94a3b8;
@@ -3191,31 +3192,43 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
             box-sizing: border-box;
         }
 
+        html, body {
+            max-width: 100%;
+            overflow-x: hidden;
+        }
+
         body {
             margin: 0;
             font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
             background: var(--eb-navy);
             color: var(--eb-text);
             min-height: 100vh;
-            padding: 16px;
+            padding: 12px;
         }
 
         .pg-container {
             max-width: 1200px;
-            margin: 20px auto 40px auto;
+            width: 100%;
+            margin: 16px auto 40px auto;
+            min-width: 0;
         }
 
         .pg-header-card {
             background: linear-gradient(135deg, #111827 0%, #162238 100%);
             border: 1px solid var(--eb-border);
             border-radius: 14px;
-            padding: 20px 24px;
-            margin-bottom: 18px;
+            padding: 18px 20px;
+            margin-bottom: 16px;
             display: flex;
             flex-wrap: wrap;
             align-items: center;
             justify-content: space-between;
-            gap: 16px;
+            gap: 14px;
+        }
+
+        .pg-header-info {
+            flex: 1 1 320px;
+            min-width: 0;
         }
 
         .pg-badge {
@@ -3231,22 +3244,32 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
             font-weight: 700;
             letter-spacing: 0.04em;
             text-transform: uppercase;
+            max-width: 100%;
+            white-space: normal;
+            overflow-wrap: anywhere;
         }
 
         .pg-title {
             margin: 8px 0 4px 0;
-            font-size: 22px;
+            font-size: clamp(19px, 3vw, 23px);
             font-weight: 700;
             color: var(--eb-text);
+            overflow-wrap: anywhere;
+            word-break: break-word;
         }
 
         .pg-meta {
             font-size: 13px;
             color: var(--eb-muted);
+            line-height: 1.45;
+            overflow-wrap: anywhere;
+            word-break: break-word;
         }
 
         .pg-meta strong {
             color: var(--eb-text);
+            overflow-wrap: anywhere;
+            word-break: break-word;
         }
 
         .pg-save-bar {
@@ -3254,6 +3277,9 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
             flex-wrap: wrap;
             align-items: center;
             gap: 10px;
+            flex: 1 1 280px;
+            justify-content: flex-end;
+            min-width: 0;
         }
 
         .pg-input {
@@ -3263,7 +3289,13 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
             border-radius: 8px;
             padding: 9px 12px;
             font-size: 13px;
-            min-width: 220px;
+            min-width: 0;
+            max-width: 100%;
+        }
+
+        .pg-session-input {
+            flex: 1 1 190px;
+            min-width: 160px;
         }
 
         .pg-input:focus {
@@ -3284,6 +3316,10 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
             justify-content: center;
             gap: 6px;
             transition: background-color 0.15s ease, opacity 0.15s ease;
+            max-width: 100%;
+            white-space: normal;
+            text-align: center;
+            overflow-wrap: anywhere;
         }
 
         .pg-btn:disabled {
@@ -3330,25 +3366,56 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
             background: var(--eb-surface);
             border: 1px solid var(--eb-border);
             border-radius: 14px;
-            padding: 22px;
-            margin-bottom: 18px;
+            padding: 18px;
+            margin-bottom: 16px;
+            min-width: 0;
+        }
+
+        .pg-card-header-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-start;
+            flex-wrap: wrap;
+            gap: 10px;
+            margin-bottom: 12px;
+        }
+
+        .pg-video-heading {
+            margin: 0;
+            font-size: clamp(15px, 2.2vw, 17px);
+            flex: 1 1 200px;
+            min-width: 0;
+            overflow-wrap: anywhere;
+            word-break: break-word;
         }
 
         .pg-grid {
             display: grid;
-            grid-template-columns: 1fr;
-            gap: 18px;
+            grid-template-columns: minmax(0, 1fr);
+            gap: 16px;
         }
 
         @media (min-width: 900px) {
+            body {
+                padding: 16px;
+            }
+            .pg-container {
+                margin: 20px auto 40px auto;
+            }
+            .pg-header-card,
+            .pg-card {
+                padding: 22px;
+            }
             .pg-grid {
-                grid-template-columns: 1.15fr 0.85fr;
+                grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+                gap: 18px;
             }
         }
 
         .pg-table-wrap {
             overflow-x: auto;
             margin-top: 14px;
+            -webkit-overflow-scrolling: touch;
         }
 
         table.pg-table {
@@ -3369,11 +3436,20 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
             padding: 12px;
             border-bottom: 1px solid rgba(148, 163, 184, 0.12);
             vertical-align: middle;
+            overflow-wrap: anywhere;
+            word-break: break-word;
+        }
+
+        .pg-controls-row {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+            margin-top: 12px;
         }
 
         .pg-form-row {
             display: grid;
-            grid-template-columns: 1fr 1fr;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
             gap: 10px;
             margin-top: 12px;
         }
@@ -3384,10 +3460,12 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
             font-weight: 600;
             color: var(--eb-muted);
             margin-bottom: 5px;
+            overflow-wrap: anywhere;
         }
 
         .pg-textarea {
             width: 100%;
+            max-width: 100%;
             background: var(--eb-navy);
             color: var(--eb-text);
             border: 1px solid rgba(148, 163, 184, 0.35);
@@ -3396,11 +3474,19 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
             font-family: inherit;
             font-size: 13px;
             resize: vertical;
+            overflow-wrap: anywhere;
+            word-break: break-word;
         }
 
         .pg-textarea:focus {
             outline: none;
             border-color: var(--eb-cyan);
+        }
+
+        #pg-annotations-list {
+            max-height: 620px;
+            overflow-y: auto;
+            padding-right: 2px;
         }
 
         .pg-notation-item {
@@ -3411,7 +3497,15 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
             padding: 10px 12px;
             margin-bottom: 10px;
             font-size: 13px;
-            line-height: 1.45;
+            line-height: 1.5;
+            overflow-wrap: anywhere;
+            word-break: break-word;
+        }
+
+        .pg-notation-text {
+            white-space: pre-wrap;
+            overflow-wrap: anywhere;
+            word-break: break-word;
         }
 
         .pg-time-link {
@@ -3420,10 +3514,65 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
             cursor: pointer;
             margin-right: 8px;
             text-decoration: none;
+            display: inline-block;
+            overflow-wrap: anywhere;
         }
 
         .pg-time-link:hover {
             text-decoration: underline;
+        }
+
+        .pg-local-notice {
+            background: rgba(56, 189, 248, 0.1);
+            border: 1px solid rgba(56, 189, 248, 0.3);
+            color: #bae6fd;
+            border-radius: 10px;
+            padding: 11px 14px;
+            font-size: 12.5px;
+            line-height: 1.45;
+            margin-bottom: 14px;
+            overflow-wrap: anywhere;
+            word-break: break-word;
+        }
+
+        .pg-reattach-banner {
+            display: none;
+            background: rgba(245, 158, 11, 0.14);
+            border: 1px solid rgba(245, 158, 11, 0.45);
+            color: #fde68a;
+            border-radius: 10px;
+            padding: 12px 14px;
+            font-size: 13px;
+            line-height: 1.45;
+            margin-bottom: 12px;
+            align-items: center;
+            justify-content: space-between;
+            flex-wrap: wrap;
+            gap: 10px;
+            overflow-wrap: anywhere;
+            word-break: break-word;
+        }
+
+        .pg-picker-row {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 10px;
+            align-items: center;
+        }
+
+        .pg-file-input {
+            color: var(--eb-muted);
+            font-size: 13px;
+            max-width: 100%;
+            min-width: 0;
+        }
+
+        #pg-video-player {
+            width: 100%;
+            max-width: 100%;
+            border-radius: 10px;
+            background: #020617;
+            max-height: 440px;
         }
 
         #pg-status-banner {
@@ -3433,51 +3582,31 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
             margin-bottom: 16px;
             font-size: 13px;
             font-weight: 600;
+            line-height: 1.45;
+            overflow-wrap: anywhere;
+            word-break: break-word;
         }
 
-        #pg-upload-progress-wrap {
-            display: none;
-            margin-top: 14px;
-            background: var(--eb-surface-alt);
-            border: 1px solid var(--eb-border);
-            border-radius: 10px;
-            padding: 12px 14px;
-        }
-
-        .pg-progress-header {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            gap: 10px;
-            font-size: 13px;
-            color: var(--eb-muted);
-            margin-bottom: 8px;
-        }
-
-        .pg-progress-track {
-            width: 100%;
-            height: 10px;
-            background: rgba(15, 23, 42, 0.95);
-            border: 1px solid rgba(148, 163, 184, 0.2);
-            border-radius: 999px;
-            overflow: hidden;
-        }
-
-        #pg-upload-progress-bar {
-            width: 0%;
-            height: 100%;
-            background: linear-gradient(90deg, var(--eb-blue), var(--eb-cyan));
-            transition: width 0.12s ease;
-        }
-
-        .pg-progress-footer {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            gap: 12px;
-            margin-top: 10px;
-            font-size: 12px;
-            color: var(--eb-muted);
+        @media (max-width: 640px) {
+            .pg-save-bar {
+                justify-content: stretch;
+            }
+            .pg-session-input,
+            .pg-save-bar .pg-btn,
+            .pg-picker-row .pg-btn,
+            .pg-controls-row .pg-btn {
+                flex: 1 1 100%;
+                width: 100%;
+            }
+            .pg-form-row {
+                grid-template-columns: minmax(0, 1fr);
+            }
+            #pg-video-player {
+                max-height: 250px;
+            }
+            #pg-annotations-list {
+                max-height: 380px;
+            }
         }
     </style>
 </head>
@@ -3486,12 +3615,12 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
 """ + SESSION_TOP_BAR_HTML + """
     <div class="pg-container" id="postgame-workspace" data-video-filename="{{ video_filename or '' }}">
         <div class="pg-header-card">
-            <div>
-                <span class="pg-badge">Post Game Mode • Video Annotator</span>
+            <div class="pg-header-info">
+                <span class="pg-badge">Post Game Mode • Local Video + Cloud Notations</span>
                 <h1 class="pg-title">Match Film & Tactical Notation Studio</h1>
                 <div class="pg-meta">
                     Active Video: <strong id="pg-active-video">{{ video_filename or "None selected" }}</strong>
-                     | 
+                    &nbsp;|&nbsp;
                     Notations in Video Session: <strong id="pg-notations-count">{{ annotations|length if annotations else 0 }}</strong>
                 </div>
             </div>
@@ -3499,7 +3628,7 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
                 <input
                     type="text"
                     id="pg-session-name"
-                    class="pg-input"
+                    class="pg-input pg-session-input"
                     placeholder="Post-Game session name (optional)..."
                 />
                 <button type="button" class="pg-btn pg-btn-save" id="pg-save-session-btn" onclick="savePostGameSessionToDb()">
@@ -3510,32 +3639,27 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
 
         <div id="pg-status-banner"></div>
 
+        <div class="pg-local-notice">
+            <strong>Local Browser Playback (Zero Server Upload):</strong> Large match videos (4 GB–15 GB+) play directly from your device in the browser via <code>URL.createObjectURL()</code> without uploading gigabytes of video to the server. Only lightweight timestamped notations and session metadata are saved to the backend/database.
+        </div>
+
         {% if not video_filename %}
         <div class="pg-card">
-            <h2 style="margin: 0 0 8px 0; font-size: 18px;">Saved Video Sessions</h2>
+            <h2 style="margin: 0 0 8px 0; font-size: 18px; overflow-wrap: anywhere;">Open Local Match Video</h2>
             <p class="pg-meta" style="margin: 0 0 16px 0;">
-                Upload match footage or select an existing video below to log timestamped notations and save the session to the database.
+                Pick a local video file from your device or computer to play it immediately in the browser and log notations. No video bytes are sent to the server.
             </p>
 
-            <form id="pg-upload-form" action="/postgame-mode/upload-video" method="post" enctype="multipart/form-data" style="display: flex; flex-wrap: wrap; gap: 10px; align-items: center;">
-                <input type="file" id="pg-video-file-input" name="file" accept="video/*,.mp4,.webm,.ogg,.mov,.m4v,.avi,.mkv,.wmv,.flv,.3gp,.mpeg,.mpg,.ogv" required style="color: var(--eb-muted); font-size: 13px;" />
-                <button type="submit" id="pg-upload-submit-btn" class="pg-btn pg-btn-primary">Upload Video</button>
-            </form>
-
-            <div id="pg-upload-progress-wrap" aria-live="polite">
-                <div class="pg-progress-header">
-                    <span id="pg-upload-status-text">Preparing upload...</span>
-                    <strong id="pg-upload-percent-text" style="color: var(--eb-cyan);">0%</strong>
-                </div>
-                <div class="pg-progress-track">
-                    <div id="pg-upload-progress-bar"></div>
-                </div>
-                <div class="pg-progress-footer">
-                    <span id="pg-upload-bytes-text">0 MB / 0 MB</span>
-                    <button type="button" id="pg-cancel-upload-btn" class="pg-btn pg-btn-danger" style="padding: 6px 12px; font-size: 12px;">
-                        Cancel Upload
-                    </button>
-                </div>
+            <div class="pg-picker-row">
+                <input
+                    type="file"
+                    id="pg-local-video-picker"
+                    class="pg-file-input"
+                    accept="video/*,.mp4,.webm,.ogg,.mov,.m4v,.avi,.mkv,.wmv,.flv,.3gp,.mpeg,.mpg,.ogv"
+                />
+                <button type="button" id="pg-open-local-video-btn" class="pg-btn pg-btn-primary">
+                    Load Local Video
+                </button>
             </div>
 
             <div class="pg-table-wrap">
@@ -3543,7 +3667,7 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
                     <thead>
                         <tr>
                             <th>Video File</th>
-                            <th>Notations per Video Session</th>
+                            <th>Notations Saved</th>
                             <th>Action</th>
                         </tr>
                     </thead>
@@ -3553,12 +3677,19 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
                             <td><strong>{{ item.filename }}</strong></td>
                             <td>{{ item.notations_count }} notation{{ 's' if item.notations_count != 1 else '' }}</td>
                             <td>
-                                <a href="/postgame-mode?video={{ item.filename }}" class="pg-btn pg-btn-primary">Annotate Video</a>
+                                <button
+                                    type="button"
+                                    class="pg-btn pg-btn-primary"
+                                    data-open-filename="{{ item.filename }}"
+                                    onclick="openVideoSession(this.dataset.openFilename)"
+                                >
+                                    Open Session
+                                </button>
                             </td>
                         </tr>
                         {% else %}
                         <tr>
-                            <td colspan="3" style="color: var(--eb-muted); font-style: italic;">No Post-Game videos uploaded yet.</td>
+                            <td colspan="3" style="color: var(--eb-muted); font-style: italic;">No saved Post-Game video notation sessions yet. Pick a local video above to start.</td>
                         </tr>
                         {% endfor %}
                     </tbody>
@@ -3568,19 +3699,34 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
         {% else %}
         <div class="pg-grid">
             <div class="pg-card">
-                <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 12px;">
-                    <h2 style="margin: 0; font-size: 17px;">{{ video_filename }}</h2>
-                    <a href="/postgame-mode" class="pg-btn pg-btn-secondary">All Videos</a>
+                <div class="pg-card-header-row">
+                    <h2 class="pg-video-heading">{{ video_filename }}</h2>
+                    <button type="button" class="pg-btn pg-btn-secondary" onclick="returnToVideoSelector()">Choose Another Video</button>
+                </div>
+
+                <div id="pg-reattach-banner" class="pg-reattach-banner">
+                    <span>
+                        Select local file <strong>{{ video_filename }}</strong> from your device to attach it to the player (bypasses server upload).
+                    </span>
+                    <label class="pg-btn pg-btn-primary" style="cursor: pointer; margin: 0;">
+                        Select Local File
+                        <input
+                            type="file"
+                            id="pg-reattach-file-input"
+                            accept="video/*,.mp4,.webm,.ogg,.mov,.m4v,.avi,.mkv,.wmv,.flv,.3gp,.mpeg,.mpg,.ogv"
+                            style="display: none;"
+                        />
+                    </label>
                 </div>
 
                 <video
                     id="pg-video-player"
                     controls
-                    style="width: 100%; border-radius: 10px; background: #020617; max-height: 440px;"
-                    src="/postgame-mode/media/{{ video_filename }}"
+                    playsinline
+                    webkit-playsinline
                 ></video>
 
-                <div style="display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px;">
+                <div class="pg-controls-row">
                     <button type="button" class="pg-btn pg-btn-primary" onclick="setPgStartTime()">Set Start Time</button>
                     <button type="button" class="pg-btn pg-btn-primary" onclick="setPgEndTime()">Set End Time</button>
                     <button type="button" class="pg-btn pg-btn-danger" onclick="clearPgAnnotations()">Clear Notations</button>
@@ -3589,11 +3735,11 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
                 <div class="pg-form-row">
                     <div>
                         <label class="pg-label" for="pg-start-time">Start Time (sec)</label>
-                        <input type="number" step="0.1" id="pg-start-time" class="pg-input" style="min-width: 0; width: 100%;" value="0.0" />
+                        <input type="number" step="0.1" id="pg-start-time" class="pg-input" style="width: 100%;" value="0.0" />
                     </div>
                     <div>
                         <label class="pg-label" for="pg-end-time">End Time (sec)</label>
-                        <input type="number" step="0.1" id="pg-end-time" class="pg-input" style="min-width: 0; width: 100%;" value="0.0" />
+                        <input type="number" step="0.1" id="pg-end-time" class="pg-input" style="width: 100%;" value="0.0" />
                     </div>
                 </div>
 
@@ -3608,17 +3754,17 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
             </div>
 
             <div class="pg-card">
-                <h2 style="margin: 0 0 12px 0; font-size: 17px;">
+                <h2 style="margin: 0 0 12px 0; font-size: 17px; overflow-wrap: anywhere;">
                     Video Notations (<span id="pg-list-count">{{ annotations|length if annotations else 0 }}</span>)
                 </h2>
                 <div id="pg-annotations-list">
                     {% for note in annotations or [] %}
                     <div class="pg-notation-item">
                         <a class="pg-time-link" onclick="seekPgVideo({{ note.start_time }})">[{{ note.start_time }}s - {{ note.end_time }}s]</a>
-                        <span>{{ note.text }}</span>
+                        <span class="pg-notation-text">{{ note.text }}</span>
                     </div>
                     {% else %}
-                    <p style="color: var(--eb-muted); font-style: italic;">No notations saved for this video yet.</p>
+                    <p style="color: var(--eb-muted); font-style: italic; overflow-wrap: anywhere;">No notations saved for this video yet.</p>
                     {% endfor %}
                 </div>
             </div>
@@ -3627,9 +3773,19 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
     </div>
 
     <script>
+        const PG_BLOB_STORE = window.__EB_PG_BLOB_STORE__ || (window.__EB_PG_BLOB_STORE__ = new Map());
+        let activeObjectUrl = null;
+
         function getPgVideoFilename() {
             const root = document.getElementById("postgame-workspace");
             return root ? (root.dataset.videoFilename || "").trim() : "";
+        }
+
+        function setPgVideoFilename(name) {
+            const root = document.getElementById("postgame-workspace");
+            if (root) root.dataset.videoFilename = name || "";
+            const activeEl = document.getElementById("pg-active-video");
+            if (activeEl) activeEl.textContent = name || "None selected";
         }
 
         function updatePgNotationCount(count) {
@@ -3650,111 +3806,111 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
             banner.textContent = message;
         }
 
-        (function initPostGameVideoUploader() {
-            const form = document.getElementById("pg-upload-form");
-            if (!form) return;
+        function revokePreviousObjectUrl() {
+            if (activeObjectUrl) {
+                try {
+                    URL.revokeObjectURL(activeObjectUrl);
+                } catch (_) {}
+                activeObjectUrl = null;
+            }
+        }
 
-            const fileInput = document.getElementById("pg-video-file-input");
-            const submitBtn = document.getElementById("pg-upload-submit-btn");
-            const cancelBtn = document.getElementById("pg-cancel-upload-btn");
-            const progressWrap = document.getElementById("pg-upload-progress-wrap");
-            const statusText = document.getElementById("pg-upload-status-text");
-            const percentText = document.getElementById("pg-upload-percent-text");
-            const bytesText = document.getElementById("pg-upload-bytes-text");
-            const progressBar = document.getElementById("pg-upload-progress-bar");
+        function attachLocalFileToPlayer(file) {
+            const video = document.getElementById("pg-video-player");
+            if (!file || !video) return;
 
-            let activeXhr = null;
+            revokePreviousObjectUrl();
+            const blobUrl = URL.createObjectURL(file);
+            activeObjectUrl = blobUrl;
+            PG_BLOB_STORE.set(file.name, file);
 
-            function formatMegabytes(bytes) {
-                return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+            video.src = blobUrl;
+            video.load();
+
+            const reattachBanner = document.getElementById("pg-reattach-banner");
+            if (reattachBanner) reattachBanner.style.display = "none";
+
+            const sizeLabel = file.size >= 1024 ** 3
+                ? `${(file.size / (1024 ** 3)).toFixed(2)} GB`
+                : `${(file.size / (1024 ** 2)).toFixed(1)} MB`;
+            setPgBanner(`Loaded local video "${file.name}" (${sizeLabel}) directly in browser — 0 MB uploaded to server.`, true);
+        }
+
+        function openVideoSession(filename) {
+            if (!filename) return;
+            window.location.href = `/postgame-mode?video=${encodeURIComponent(filename)}`;
+        }
+
+        function returnToVideoSelector() {
+            revokePreviousObjectUrl();
+            window.location.href = "/postgame-mode";
+        }
+
+        (function initLocalPostGameVideo() {
+            const picker = document.getElementById("pg-local-video-picker");
+            const openBtn = document.getElementById("pg-open-local-video-btn");
+
+            function launchSelectedLocalFile() {
+                if (!picker || !picker.files || !picker.files.length) {
+                    setPgBanner("Please choose a local video file first.", false);
+                    return;
+                }
+                const file = picker.files[0];
+                PG_BLOB_STORE.set(file.name, file);
+                setPgVideoFilename(file.name);
+                window.location.href = `/postgame-mode?video=${encodeURIComponent(file.name)}`;
             }
 
-            function resetUploadUi(isUploading) {
-                if (submitBtn) submitBtn.disabled = isUploading;
-                if (fileInput) fileInput.disabled = isUploading;
-                if (cancelBtn) cancelBtn.disabled = !isUploading;
+            if (openBtn) {
+                openBtn.addEventListener("click", launchSelectedLocalFile);
             }
-
-            if (cancelBtn) {
-                cancelBtn.addEventListener("click", function () {
-                    if (activeXhr) {
-                        activeXhr.abort();
+            if (picker) {
+                picker.addEventListener("change", function () {
+                    if (picker.files && picker.files.length) {
+                        PG_BLOB_STORE.set(picker.files[0].name, picker.files[0]);
                     }
                 });
             }
 
-            form.addEventListener("submit", function (e) {
-                e.preventDefault();
-                if (!fileInput || !fileInput.files || !fileInput.files.length) {
-                    setPgBanner("Please choose a video file first.", false);
-                    return;
+            const currentFilename = getPgVideoFilename();
+            const videoPlayer = document.getElementById("pg-video-player");
+            const reattachInput = document.getElementById("pg-reattach-file-input");
+            const reattachBanner = document.getElementById("pg-reattach-banner");
+
+            if (videoPlayer) {
+                videoPlayer.addEventListener("error", function () {
+                    const errCode = videoPlayer.error ? videoPlayer.error.code : 0;
+                    const reasonMap = {
+                        1: "Video loading was aborted.",
+                        2: "A network/stream read issue occurred while reading the video.",
+                        3: "The browser could not decode this video stream (unsupported codec or corrupted frame).",
+                        4: "This video format or codec is not supported by your browser/device player (try H.264/AAC .mp4).",
+                    };
+                    const detail = reasonMap[errCode] || "Unable to play this video file in the browser.";
+                    setPgBanner(`${detail} (Error code ${errCode || "unknown"})`, false);
+                });
+            }
+
+            if (reattachInput) {
+                reattachInput.addEventListener("change", function () {
+                    if (reattachInput.files && reattachInput.files.length) {
+                        const chosen = reattachInput.files[0];
+                        if (currentFilename && chosen.name !== currentFilename) {
+                            setPgBanner(`Selected "${chosen.name}" (expected "${currentFilename}"). Loading local file anyway.`, true);
+                        }
+                        attachLocalFileToPlayer(chosen);
+                    }
+                });
+            }
+
+            if (currentFilename && videoPlayer) {
+                const cachedFile = PG_BLOB_STORE.get(currentFilename);
+                if (cachedFile) {
+                    attachLocalFileToPlayer(cachedFile);
+                } else if (reattachBanner) {
+                    reattachBanner.style.display = "flex";
                 }
-
-                const file = fileInput.files[0];
-                const formData = new FormData(form);
-                const xhr = new XMLHttpRequest();
-                activeXhr = xhr;
-
-                if (progressWrap) progressWrap.style.display = "block";
-                if (progressBar) progressBar.style.width = "0%";
-                if (percentText) percentText.textContent = "0%";
-                if (statusText) statusText.textContent = `Uploading ${file.name}...`;
-                if (bytesText) bytesText.textContent = `0.0 MB / ${formatMegabytes(file.size)}`;
-                resetUploadUi(true);
-
-                xhr.upload.onprogress = function (event) {
-                    if (!event.lengthComputable) {
-                        if (statusText) statusText.textContent = `Uploading ${file.name}...`;
-                        return;
-                    }
-                    const pct = Math.min(100, Math.round((event.loaded / event.total) * 100));
-                    if (progressBar) progressBar.style.width = `${pct}%`;
-                    if (percentText) percentText.textContent = `${pct}%`;
-                    if (bytesText) {
-                        bytesText.textContent = `${formatMegabytes(event.loaded)} / ${formatMegabytes(event.total)}`;
-                    }
-                    if (statusText) {
-                        statusText.textContent = pct < 100
-                            ? `Uploading ${file.name}...`
-                            : `Saving ${file.name} on server...`;
-                    }
-                };
-
-                xhr.onload = function () {
-                    activeXhr = null;
-                    if (xhr.status >= 200 && xhr.status < 400) {
-                        if (progressBar) progressBar.style.width = "100%";
-                        if (percentText) percentText.textContent = "100%";
-                        if (bytesText) bytesText.textContent = `${formatMegabytes(file.size)} / ${formatMegabytes(file.size)}`;
-                        if (statusText) statusText.textContent = "Upload complete. Opening video...";
-                        window.location.href = xhr.responseURL || "/postgame-mode";
-                    } else {
-                        resetUploadUi(false);
-                        if (statusText) statusText.textContent = `Upload failed (HTTP ${xhr.status}).`;
-                        setPgBanner(`Video upload failed (HTTP ${xhr.status}).`, false);
-                    }
-                };
-
-                xhr.onabort = function () {
-                    activeXhr = null;
-                    resetUploadUi(false);
-                    if (progressBar) progressBar.style.width = "0%";
-                    if (percentText) percentText.textContent = "0%";
-                    if (statusText) statusText.textContent = "Upload cancelled.";
-                    if (bytesText) bytesText.textContent = "0.0 MB / 0.0 MB";
-                    setPgBanner("Video upload cancelled.", false);
-                };
-
-                xhr.onerror = function () {
-                    activeXhr = null;
-                    resetUploadUi(false);
-                    if (statusText) statusText.textContent = "Network error during upload.";
-                    setPgBanner("Network error while uploading video.", false);
-                };
-
-                xhr.open("POST", form.getAttribute("action") || "/postgame-mode/upload-video", true);
-                xhr.send(formData);
-            });
+            }
         })();
 
         function renderPgAnnotations(annotations) {
@@ -3769,6 +3925,7 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
                 const empty = document.createElement("p");
                 empty.style.color = "#94a3b8";
                 empty.style.fontStyle = "italic";
+                empty.style.overflowWrap = "anywhere";
                 empty.textContent = "No notations saved for this video yet.";
                 container.appendChild(empty);
                 return;
@@ -3784,6 +3941,7 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
                 link.addEventListener("click", () => seekPgVideo(parseFloat(note.start_time || "0")));
 
                 const body = document.createElement("span");
+                body.className = "pg-notation-text";
                 body.textContent = String(note.text || "");
 
                 item.appendChild(link);
@@ -3795,6 +3953,10 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
         function seekPgVideo(seconds) {
             const video = document.getElementById("pg-video-player");
             if (!video) return;
+            if (!video.src) {
+                setPgBanner("Select your local video file first to play and jump to timestamps.", false);
+                return;
+            }
             video.currentTime = Number(seconds) || 0;
             video.play().catch(() => {});
         }
@@ -3901,6 +4063,9 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
 </body>
 </html>
 """
+
+
+
 SOCCER_INTERFACE_HTML = """<!DOCTYPE html> 
 <html lang="en"> 
 <head> 
