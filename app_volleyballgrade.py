@@ -1766,67 +1766,6 @@ def postgame_clear_annotations():
     return jsonify({"success": True, "notations_count": 0})
 
 
-@app.route("/postgame-mode/save-session-db", methods=["POST"])
-def postgame_save_session_db():
-    try:
-        user_id = _current_user_id()
-        if not user_id:
-            return jsonify({"success": False, "error": "Authentication required"}), 401
-
-        data = request.get_json(silent=True) or {}
-        raw_video = (data.get("video_filename") or request.form.get("video_filename") or "").strip()
-        raw_session = (data.get("session_name") or request.form.get("session_name") or "").strip()
-
-        clean_video = _normalize_postgame_video_filename(raw_video)
-        if not clean_video and not raw_session:
-            return jsonify({
-                "success": False,
-                "error": "Choose a local video file first before saving session.",
-            }), 400
-
-        session_name = raw_session or (f"PostGame_{clean_video}" if clean_video else "PostGame_Session")
-        explicit_clear = bool(data.get("clear_annotations"))
-
-        raw_annotations = data.get("annotations")
-        disk_annotations = _load_postgame_annotations(clean_video) if clean_video else []
-        if not isinstance(disk_annotations, list):
-            disk_annotations = []
-
-        if explicit_clear:
-            chosen = []
-        elif isinstance(raw_annotations, list) and len(raw_annotations) > 0:
-            chosen = raw_annotations
-        else:
-            chosen = disk_annotations if len(disk_annotations) > 0 else (raw_annotations or [])
-
-        clean_annotations = _normalize_postgame_annotations(chosen)
-        if clean_video:
-            _save_postgame_annotations(clean_video, clean_annotations)
-
-        record_count = len(clean_annotations)
-        _persist_postgame_session_to_db(
-            user_id=user_id,
-            video_filename=clean_video,
-            session_name=session_name,
-            annotations=clean_annotations,
-            record_count=record_count,
-        )
-
-        return jsonify({
-            "success": True,
-            "video_filename": clean_video or "Load Same Local Video",
-            "session_name": session_name,
-            "record_count": record_count,
-            "notations_count": record_count,
-            "annotations": clean_annotations,
-            "persisted": True,
-        })
-    except Exception as exc:
-        print(f"[postgame_save_session_db] Unexpected error: {exc}")
-        return jsonify({
-            "success": False,
-            "error": f"Server error saving session to DB: {exc}",
-        }), 500
 
 
 
