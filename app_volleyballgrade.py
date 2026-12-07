@@ -1344,7 +1344,6 @@ def api_save_session():
         },
     })
 
-
 @app.route("/api/sessions/load/<session_id>", methods=["GET"])
 def api_load_session(session_id):
     user_id = _current_user_id()
@@ -1372,28 +1371,61 @@ def api_load_session(session_id):
 
     raw_bundle = row.get("bundle")
     if isinstance(raw_bundle, str):
-        bundle = json.loads(raw_bundle)
+        try:
+            bundle = json.loads(raw_bundle)
+        except Exception:
+            bundle = {}
     elif isinstance(raw_bundle, dict):
-        bundle = raw_bundle
+        bundle = dict(raw_bundle)
     else:
         bundle = {}
 
-    mode_slug = row.get("mode_slug") or "tryout"
+    raw_slug = (row.get("mode_slug") or "").strip().lower()
+    raw_mode_name = (row.get("mode_name") or "").strip().lower()
+    is_postgame = raw_slug in ("postgame", "post-game", "post_game", "post game") or "post" in raw_mode_name
+    mode_slug = "postgame" if is_postgame else (raw_slug or "tryout")
+
     session["loaded_session_bundle"] = bundle
-    session["active_mode"] = row.get("mode_name") or "TryOut Mode"
-    if isinstance(bundle, dict):
-        if "cached_raw" in bundle:
-            session["cached_raw"] = bundle["cached_raw"]
-        if "cached_processed" in bundle:
-            session["cached_processed"] = bundle["cached_processed"]
-        restore_full_session_bundle(bundle, expected_mode=row.get("mode_name"))
+    session["active_mode"] = row.get("mode_name") or ("Post Game Mode" if is_postgame else "TryOut Mode")
+
+    if is_postgame:
+        raw_annotations = bundle.get("annotations") if isinstance(bundle, dict) else []
+        if isinstance(raw_annotations, str):
+            try:
+                raw_annotations = json.loads(raw_annotations)
+            except Exception:
+                raw_annotations = []
+        annotations = [dict(item) for item in raw_annotations if isinstance(item, dict)] if isinstance(raw_annotations, list) else []
+
+        raw_video = (bundle.get("video_filename") or "").strip() if isinstance(bundle, dict) else ""
+        clean_video = "" if raw_video in ("", "Load Same Local Video") else secure_filename(raw_video)
+        loaded_session_name = (row.get("session_name") or bundle.get("session_name") or "").strip()
+
+        if clean_video:
+            try:
+                _save_postgame_annotations(clean_video, annotations)
+            except Exception as save_exc:
+                print(f"[api_load_session] Failed syncing postgame disk annotations: {save_exc}")
+
+        session["postgame_loaded_session"] = {
+            "session_name": loaded_session_name,
+            "video_filename": clean_video,
+            "annotations": annotations,
+            "record_count": len(annotations),
+        }
+    else:
+        if isinstance(bundle, dict):
+            if "cached_raw" in bundle:
+                session["cached_raw"] = bundle["cached_raw"]
+            if "cached_processed" in bundle:
+                session["cached_processed"] = bundle["cached_processed"]
+            restore_full_session_bundle(bundle, expected_mode=row.get("mode_name"))
 
     return jsonify({
         "ok": True,
         "redirect": _mode_redirect_url(mode_slug),
         "bundle": bundle,
     })
-
 
 @app.route("/save-local-session", methods=["POST"])
 def save_local_session():
@@ -1647,16 +1679,34 @@ def postgame_mode():
     selected_session = (request.args.get("session") or request.args.get("session_name") or "").strip()
     user_id = session.get("user_id")
 
+    loaded_session = session.pop("postgame_loaded_session", None)
     loaded_bundle = {}
-    if selected_session and user_id:
+
+    if isinstance(loaded_session, dict) and loaded_session:
+        if not selected_session:
+            selected_session = str(loaded_session.get("session_name") or "").strip()
+        if isinstance(loaded_session.get("bundle"), dict):
+            loaded_bundle = dict(loaded_session["bundle"])
+        else:
+            loaded_bundle = dict(loaded_session)
+
+    if not loaded_bundle and isinstance(session.get("loaded_session_bundle"), dict):
+        active_slug = str(session.get("active_mode_slug") or "").strip().lower()
+        cand_bundle = dict(session["loaded_session_bundle"])
+        if active_slug == "postgame" or "annotations" in cand_bundle:
+            loaded_bundle = cand_bundle
+            if not selected_session:
+                selected_session = str(loaded_bundle.get("session_name") or "").strip()
+
+    if selected_session and user_id and not loaded_bundle:
         try:
             with _get_db_conn() as conn:
                 with conn.cursor() as cur:
                     cur.execute(
                         f"""
-                        SELECT session_name, data_json
+                        SELECT session_name, bundle
                         FROM {SESSIONS_TABLE}
-                        WHERE user_id = %s AND session_name = %s
+                        WHERE user_id::text = %s AND session_name = %s
                         ORDER BY updated_at DESC
                         LIMIT 1
                         """,
@@ -1664,27 +1714,48 @@ def postgame_mode():
                     )
                     row = cur.fetchone()
                     if row:
-                        raw_dj = row.get("data_json") if isinstance(row, dict) else row[1]
-                        loaded_bundle = _parse_json_dict(raw_dj)
-        except Exception:
+                        if not selected_session:
+                            selected_session = str(
+                                row.get("session_name") if isinstance(row, dict) else row[0] or ""
+                            ).strip()
+                        raw_bundle = row.get("bundle") if isinstance(row, dict) else row[1]
+                        parsed = _parse_json_dict(raw_bundle)
+                        if isinstance(parsed, dict):
+                            loaded_bundle = parsed
+        except Exception as exc:
+            print(f"[postgame_mode] Failed loading session {selected_session}: {exc}")
             loaded_bundle = {}
 
     bundle_video = ""
     if isinstance(loaded_bundle, dict):
         for k in ("video_filename", "filename", "video"):
-            candidate = (str(loaded_bundle.get(k) or "")).strip()
+            candidate = str(loaded_bundle.get(k) or "").strip()
             if candidate and not candidate.lower().endswith(".json"):
-                bundle_video = candidate if candidate == "Load Same Local Video" else secure_filename(candidate)
+                bundle_video = (
+                    candidate if candidate == "Load Same Local Video" else secure_filename(candidate)
+                )
                 break
 
     if raw_video:
-        selected_video = raw_video if raw_video == "Load Same Local Video" else secure_filename(raw_video)
+        selected_video = (
+            raw_video if raw_video == "Load Same Local Video" else secure_filename(raw_video)
+        )
     elif bundle_video:
         selected_video = bundle_video
     else:
         selected_video = "Load Same Local Video"
 
-    annotations = _extract_postgame_bundle_annotations({"data_json": loaded_bundle}) if loaded_bundle else []
+    annotations = []
+    if isinstance(loaded_session, dict) and isinstance(loaded_session.get("annotations"), list):
+        annotations = [dict(item) for item in loaded_session["annotations"] if isinstance(item, dict)]
+
+    if not annotations and isinstance(loaded_bundle, dict) and loaded_bundle:
+        extracted = _extract_postgame_bundle_annotations(loaded_bundle)
+        if not extracted:
+            extracted = _extract_postgame_bundle_annotations({"data_json": loaded_bundle})
+        if isinstance(extracted, list):
+            annotations = [dict(item) for item in extracted if isinstance(item, dict)]
+
     lookup_key = "" if selected_video == "Load Same Local Video" else selected_video
 
     if not annotations and lookup_key:
@@ -1693,13 +1764,20 @@ def postgame_mode():
             annotations = [dict(item) for item in disk_anns if isinstance(item, dict)]
 
     if not annotations and (lookup_key or selected_session):
-        db_annotations = _load_db_postgame_annotations(
-            user_id=user_id,
-            video_filename=lookup_key,
-            session_name=selected_session or None,
-        )
-        if db_annotations:
-            annotations = _save_postgame_annotations(lookup_key, db_annotations) if lookup_key else db_annotations
+        try:
+            db_annotations = _load_db_postgame_annotations(
+                user_id=user_id,
+                video_filename=lookup_key,
+                session_name=selected_session or None,
+            )
+            if db_annotations:
+                annotations = (
+                    _save_postgame_annotations(lookup_key, db_annotations)
+                    if lookup_key
+                    else db_annotations
+                )
+        except Exception as db_exc:
+            print(f"[postgame_mode] DB annotations fallback failed: {db_exc}")
 
     annotations.sort(key=lambda item: _safe_float_time(item.get("start_time"), 0.0))
     postgame_sessions = _list_postgame_video_sessions()
