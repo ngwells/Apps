@@ -1302,6 +1302,213 @@ def api_list_sessions():
 
     return jsonify({"sessions": grouped})
 
+def _merge_running_annotations(existing_anns: list, incoming_anns: list) -> list:
+    merged = []
+    seen = set()
+
+    for src in (existing_anns or [], incoming_anns or []):
+        if not isinstance(src, list):
+            continue
+        for item in src:
+            if not isinstance(item, dict):
+                continue
+            item_copy = dict(item)
+            key = (
+                str(item_copy.get("id") or "").strip(),
+                round(_safe_float_time(item_copy.get("start_time"), 0.0), 3),
+                round(_safe_float_time(item_copy.get("end_time"), 0.0), 3),
+                (
+                    item_copy.get("text")
+                    or item_copy.get("note")
+                    or item_copy.get("transcript")
+                    or ""
+                ).strip().lower(),
+            )
+            dedupe_key = key if key[0] else key[1:]
+            if dedupe_key in seen:
+                continue
+            seen.add(dedupe_key)
+            merged.append(item_copy)
+
+    merged.sort(key=lambda x: _safe_float_time(x.get("start_time"), 0.0))
+    return merged
+
+
+def _build_and_save_postgame_session(
+    user_id: str,
+    payload: dict,
+    conn,
+    cur,
+    is_postgame: bool = True,
+) -> dict:
+    if not is_postgame:
+        return {"ok": False, "error": "Not a Post Game session"}
+
+    existing_row = None
+    existing_bundle = {}
+    existing_session_name = ""
+
+    target_session_id = (
+        payload.get("session_id")
+        or session.get("active_session_id")
+        or (
+            session.get("postgame_loaded_session", {}).get("id")
+            if isinstance(session.get("postgame_loaded_session"), dict)
+            else ""
+        )
+        or ""
+    )
+    target_session_id = str(target_session_id).strip()
+
+    if target_session_id:
+        cur.execute(
+            f"""
+            SELECT id, session_name, bundle
+            FROM {SESSIONS_TABLE}
+            WHERE id::text = %s AND user_id::text = %s
+            LIMIT 1
+            """,
+            (target_session_id, str(user_id)),
+        )
+        existing_row = cur.fetchone()
+
+    if existing_row:
+        if isinstance(existing_row, dict):
+            existing_session_name = (existing_row.get("session_name") or "").strip()
+            raw_existing_bundle = existing_row.get("bundle")
+        else:
+            existing_session_name = (existing_row[1] or "").strip() if len(existing_row) > 1 else ""
+            raw_existing_bundle = existing_row[2] if len(existing_row) > 2 else {}
+
+        if isinstance(raw_existing_bundle, str):
+            try:
+                existing_bundle = json.loads(raw_existing_bundle)
+            except Exception:
+                existing_bundle = {}
+        elif isinstance(raw_existing_bundle, dict):
+            existing_bundle = dict(raw_existing_bundle)
+
+    raw_video = (
+        payload.get("video_filename")
+        or (existing_bundle.get("video_filename") if isinstance(existing_bundle, dict) else "")
+        or (
+            session.get("postgame_loaded_session", {}).get("video_filename")
+            if isinstance(session.get("postgame_loaded_session"), dict)
+            else ""
+        )
+        or ""
+    ).strip()
+    if not raw_video and existing_session_name.startswith("PostGame_"):
+        raw_video = existing_session_name[len("PostGame_"):].strip()
+
+    clean_video = "" if raw_video in ("", "Load Same Local Video") else secure_filename(raw_video)
+
+    existing_anns = []
+    if isinstance(existing_bundle, dict):
+        existing_anns = _extract_postgame_annotations(existing_bundle, clean_video)
+    if not existing_anns and clean_video:
+        try:
+            disk_anns = _load_postgame_annotations(clean_video)
+            if isinstance(disk_anns, list):
+                existing_anns = [dict(item) for item in disk_anns if isinstance(item, dict)]
+        except Exception:
+            pass
+
+    incoming_raw = payload.get("annotations")
+    if isinstance(incoming_raw, str):
+        try:
+            incoming_raw = json.loads(incoming_raw)
+        except Exception:
+            incoming_raw = []
+    incoming_anns = incoming_raw if isinstance(incoming_raw, list) else []
+
+    merged_annotations = _merge_running_annotations(existing_anns, incoming_anns)
+
+    default_pg_name = (
+        f"PostGame_{clean_video}"
+        if clean_video
+        else f"evalbricks_postgame_{datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%d_%H-%M-%S')}.json"
+    )
+    session_name = (
+        (payload.get("session_name") or existing_session_name or default_pg_name).strip()
+    )
+
+    postgame_bundle = {
+        "app": "evalbricks",
+        "version": "2.0",
+        "mode": "Post Game Mode",
+        "mode_slug": "postgame",
+        "session_name": session_name,
+        "video_filename": clean_video,
+        "annotations": merged_annotations,
+        "record_count": len(merged_annotations),
+        "saved_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+    }
+
+    if clean_video:
+        try:
+            _save_postgame_annotations(clean_video, merged_annotations)
+        except Exception as exc:
+            print(f"[_build_and_save_postgame_session] Disk sync warning: {exc}")
+
+    if existing_row:
+        saved_id = existing_row["id"] if isinstance(existing_row, dict) else existing_row[0]
+        cur.execute(
+            f"""
+            UPDATE {SESSIONS_TABLE}
+            SET mode_slug = %s,
+                mode_name = %s,
+                session_name = %s,
+                bundle = %s::jsonb,
+                updated_at = NOW()
+            WHERE id::text = %s AND user_id::text = %s
+            """,
+            (
+                "postgame",
+                "Post Game Mode",
+                session_name,
+                json.dumps(postgame_bundle),
+                str(saved_id),
+                str(user_id),
+            ),
+        )
+    else:
+        cur.execute(
+            f"""
+            INSERT INTO {SESSIONS_TABLE} (user_id, mode_slug, mode_name, session_name, bundle)
+            VALUES (%s, %s, %s, %s, %s::jsonb)
+            RETURNING id
+            """,
+            (
+                str(user_id),
+                "postgame",
+                "Post Game Mode",
+                session_name,
+                json.dumps(postgame_bundle),
+            ),
+        )
+        inserted = cur.fetchone()
+        saved_id = inserted["id"] if isinstance(inserted, dict) else inserted[0]
+
+    conn.commit()
+    session["active_session_id"] = str(saved_id)
+    session["loaded_session_bundle"] = postgame_bundle
+    session["postgame_loaded_session"] = {
+        "id": str(saved_id),
+        "session_name": session_name,
+        "video_filename": clean_video,
+        "annotations": merged_annotations,
+        "record_count": len(merged_annotations),
+    }
+
+    return {
+        "ok": True,
+        "session_id": str(saved_id),
+        "session_name": session_name,
+        "video_filename": clean_video,
+        "record_count": len(merged_annotations),
+        "bundle": postgame_bundle,
+    }
 
 @app.route("/api/sessions/save", methods=["POST"])
 def api_save_session():
@@ -1318,6 +1525,21 @@ def api_save_session():
     else:
         mode_slug, mode_name = "tryout", "TryOut Mode"
 
+    if mode_slug == "postgame":
+        try:
+            with _get_db_conn() as conn:
+                with conn.cursor() as cur:
+                    result = _build_and_save_postgame_session(
+                        user_id=user_id,
+                        payload=payload,
+                        conn=conn,
+                        cur=cur,
+                        is_postgame=True,
+                    )
+            return jsonify(result), 200
+        except Exception as exc:
+            return jsonify({"error": "Failed to save Post Game session", "details": str(exc)}), 500
+
     bundle = payload.get("bundle")
     if not isinstance(bundle, dict):
         return jsonify({"error": "Missing JSON session bundle"}), 400
@@ -1332,20 +1554,17 @@ def api_save_session():
             with conn.cursor() as cur:
                 cur.execute(
                     f"""
-                    INSERT INTO {SESSIONS_TABLE} (
-                        user_id, mode_slug, mode_name, session_name, record_count, bundle, updated_at
-                    )
+                    INSERT INTO {SESSIONS_TABLE} (user_id, mode_slug, mode_name, session_name, record_count, bundle, updated_at)
                     VALUES (%s, %s, %s, %s, %s, %s::jsonb, %s)
-                    ON CONFLICT (user_id, mode_slug, session_name)
-                    DO UPDATE SET
-                        mode_name = EXCLUDED.mode_name,
+                    ON CONFLICT (user_id, mode_slug, session_name) DO UPDATE
+                    SET mode_name = EXCLUDED.mode_name,
                         record_count = EXCLUDED.record_count,
                         bundle = EXCLUDED.bundle,
                         updated_at = EXCLUDED.updated_at
-                    RETURNING id, session_name, mode_name, record_count, updated_at
+                    RETURNING id
                     """,
                     (
-                        user_id,
+                        str(user_id),
                         mode_slug,
                         mode_name,
                         session_name,
@@ -1354,21 +1573,18 @@ def api_save_session():
                         now_dt,
                     ),
                 )
-                saved = cur.fetchone()
+                row = cur.fetchone()
+        conn.commit()
+        saved_id = row["id"] if isinstance(row, dict) else (row[0] if row else None)
+        return jsonify({
+            "ok": True,
+            "session_id": str(saved_id) if saved_id is not None else None,
+            "session_name": session_name,
+            "record_count": record_count,
+            "bundle": bundle,
+        }), 200
     except Exception as exc:
         return jsonify({"error": "Failed to save session to database", "details": str(exc)}), 500
-
-    updated = saved.get("updated_at") if saved else now_dt
-    return jsonify({
-        "ok": True,
-        "session": {
-            "id": str(saved["id"]) if saved and saved.get("id") is not None else None,
-            "name": session_name,
-            "mode": mode_name,
-            "recordCount": record_count,
-            "savedAt": updated.isoformat() if hasattr(updated, "isoformat") else str(updated),
-        },
-    })
 
 @app.route("/api/sessions/load/<session_id>", methods=["GET"])
 def api_load_session(session_id):
