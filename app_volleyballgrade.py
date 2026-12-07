@@ -606,27 +606,31 @@ def _list_postgame_video_sessions() -> list:
     return sessions
 
 
-def _persist_postgame_session_to_db(user_id: str, session_name: str, video_filename: str, annotations: list) -> int:
-    """Saves a Post-Game video session directly to the database using the TryOut Mode session pattern."""
-    notation_count = len(annotations)
+def _persist_postgame_session_to_db(
+    user_id,
+    video_filename: str,
+    session_name: str,
+    annotations: list | None = None,
+    record_count: int | None = None,
+) -> int:
+    clean_annotations = (
+        annotations
+        if isinstance(annotations, list)
+        else _load_postgame_annotations(video_filename)
+    )
+    if not isinstance(clean_annotations, list):
+        clean_annotations = []
+
+    clean_annotations.sort(key=lambda item: _safe_float_time(item.get("start_time"), 0.0))
+    total_records = len(clean_annotations) if record_count is None else int(record_count)
+
     payload_bundle = {
-        "mode": "Post-Game Mode",
-        "session_name": session_name,
+        "mode": "postgame",
         "video_filename": video_filename,
-        "notations_count": notation_count,
-        "annotations": annotations,
-        "cached_raw": annotations,
-        "cached_processed": [
-            {
-                "video_filename": video_filename,
-                "start_time": row["start_time"],
-                "end_time": row["end_time"],
-                "notation": row["text"],
-                "notation_index": idx + 1,
-                "total_notations_in_video": notation_count,
-            }
-            for idx, row in enumerate(annotations)
-        ],
+        "session_name": session_name,
+        "annotations": clean_annotations,
+        "record_count": total_records,
+        "notations_count": total_records,
         "saved_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
     }
 
@@ -645,7 +649,7 @@ def _persist_postgame_session_to_db(user_id: str, session_name: str, video_filen
                 (str(user_id), session_name, "Post-Game Mode", json.dumps(payload_bundle)),
             )
         conn.commit()
-    return notation_count
+    return total_records
 
 
 def _safe_float_time(value, default: float = 0.0) -> float:
@@ -1294,30 +1298,42 @@ def postgame_clear_annotations():
 
 @app.route("/postgame-mode/save-session-db", methods=["POST"])
 def postgame_save_session_db():
-    user_id = _current_user_id()
-    if not user_id:
-        return jsonify({"success": False, "error": "Authentication required to save session."}), 401
-
-    body = request.get_json(silent=True) or {}
-    video_filename = secure_filename((body.get("video_filename") or request.form.get("video_filename") or "").strip())
-    session_name = (body.get("session_name") or request.form.get("session_name") or "").strip()
-
+    data = request.get_json(silent=True) or {}
+    video_filename = secure_filename((data.get("video_filename") or "").strip())
     if not video_filename:
-        return jsonify({"success": False, "error": "Select or upload a video before saving a Post-Game session."}), 400
+        return jsonify({"success": False, "error": "No active video selected"}), 400
 
-    if not session_name:
-        stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M")
-        session_name = f"PostGame_{video_filename}_{stamp}"
+    session_name = (data.get("session_name") or f"PostGame_{video_filename}").strip()
 
-    annotations = _load_postgame_annotations(video_filename)
-    notation_count = _persist_postgame_session_to_db(user_id, session_name, video_filename, annotations)
+    # Use annotations sent by the client if provided, otherwise load saved transcript annotations
+    raw_annotations = data.get("annotations")
+    if isinstance(raw_annotations, list):
+        annotations = raw_annotations
+    else:
+        annotations = _load_postgame_annotations(video_filename)
+        if not isinstance(annotations, list):
+            annotations = []
+
+    annotations.sort(key=lambda item: _safe_float_time(item.get("start_time"), 0.0))
+    _save_postgame_annotations(video_filename, annotations)
+    record_count = len(annotations)
+
+    persisted = _persist_postgame_session_to_db(
+        user_id=_current_user_id(),
+        video_filename=video_filename,
+        session_name=session_name,
+        annotations=annotations,
+        record_count=record_count,
+    )
 
     return jsonify({
         "success": True,
-        "session_name": session_name,
         "video_filename": video_filename,
-        "notations_count": notation_count,
-        "message": f"Saved '{session_name}' ({notation_count} notation{'s' if notation_count != 1 else ''}) to database.",
+        "session_name": session_name,
+        "record_count": record_count,
+        "notations_count": record_count,
+        "annotations": annotations,
+        "persisted": bool(persisted),
     })
 
 @app.route("/soccer-grade")
@@ -3652,7 +3668,7 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
         </div>
     </div>
 
-   <script>
+    <script>
         const PG_BLOB_STORE = window.__EB_PG_BLOB_STORE__ || (window.__EB_PG_BLOB_STORE__ = new Map());
         const AUDIO_PAD_SEC = 2.0;
 
@@ -3986,8 +4002,17 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
 
         async function saveAndExportPostGameJson() {
             const videoFilename = getVideoFilename();
+            const sortedAnnotations = (Array.isArray(currentAnnotations) ? currentAnnotations.slice() : [])
+                .sort((a, b) => (parseFloat(a.start_time) || 0) - (parseFloat(b.start_time) || 0));
+            const recordCount = sortedAnnotations.length;
+
             const blob = new Blob(
-                [JSON.stringify({ video_filename: videoFilename, annotations: currentAnnotations }, null, 2)],
+                [JSON.stringify({
+                    video_filename: videoFilename,
+                    record_count: recordCount,
+                    notations_count: recordCount,
+                    annotations: sortedAnnotations,
+                }, null, 2)],
                 { type: "application/json" }
             );
             const downloadUrl = URL.createObjectURL(blob);
@@ -4007,13 +4032,19 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
                     body: JSON.stringify({
                         video_filename: videoFilename,
                         session_name: `PostGame_${videoFilename}`,
+                        annotations: sortedAnnotations,
+                        record_count: recordCount,
+                        notations_count: recordCount,
                     }),
                 });
                 const rawText = await res.text();
                 let data = null;
                 try { data = JSON.parse(rawText); } catch (_) {}
                 if (res.ok && (!data || data.success !== false)) {
-                    setStatusMessage("Exported JSON and synced Post-Game session.");
+                    const savedCount = (data && typeof data.record_count === "number")
+                        ? data.record_count
+                        : ((data && typeof data.notations_count === "number") ? data.notations_count : recordCount);
+                    setStatusMessage(`Exported JSON and saved ${savedCount} annotation record(s) to DB.`);
                 } else {
                     setStatusMessage(`Exported JSON file (DB sync returned HTTP ${res.status}).`);
                 }
@@ -4077,6 +4108,9 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
 </body>
 </html>
 """
+
+
+
 
 SOCCER_INTERFACE_HTML = """<!DOCTYPE html> 
 <html lang="en"> 
