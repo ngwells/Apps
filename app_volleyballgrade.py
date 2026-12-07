@@ -3904,12 +3904,17 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
 <body>
 
 """ + SESSION_TOP_BAR_HTML + """
-    <div class="annotator-shell" id="postgame-workspace" data-video-filename="{{ video_filename or 'Local Video' }}">
+    <div
+        class="annotator-shell"
+        id="postgame-workspace"
+        data-video-filename="{{ video_filename or 'Load Same Local Video' }}"
+        data-session-name="{{ session_name or '' }}"
+    >
 
-        <h1 class="session-heading">Session: <span id="pg-session-video-name">{{ video_filename or "Local Video" }}</span></h1>
+        <h1 class="session-heading">Session: <span id="pg-session-video-name">{{ video_filename or "Load Same Local Video" }}</span></h1>
 
         <div id="pg-reattach-strip" class="reattach-strip">
-            <span>Select local video <strong id="pg-reattach-name">{{ video_filename or "" }}</strong> to play locally:</span>
+            <span>Select local video <strong id="pg-reattach-name">{{ video_filename or "Load Same Local Video" }}</strong> to play locally:</span>
             <label class="btn btn-blue" style="cursor: pointer; margin: 0;">
                 Choose Video File
                 <input
@@ -3997,16 +4002,23 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
 
         function getVideoFilename() {
             const root = document.getElementById("postgame-workspace");
-            return root ? (root.dataset.videoFilename || "").trim() : "";
+            const val = root ? (root.dataset.videoFilename || "").trim() : "";
+            return val || "Load Same Local Video";
+        }
+
+        function getSessionName() {
+            const root = document.getElementById("postgame-workspace");
+            return root ? (root.dataset.sessionName || "").trim() : "";
         }
 
         function setVideoFilename(name) {
+            const cleanName = (name || "").trim() || "Load Same Local Video";
             const root = document.getElementById("postgame-workspace");
-            if (root) root.dataset.videoFilename = name || "";
+            if (root) root.dataset.videoFilename = cleanName;
             const headingName = document.getElementById("pg-session-video-name");
-            if (headingName) headingName.textContent = name || "";
+            if (headingName) headingName.textContent = cleanName;
             const reattachName = document.getElementById("pg-reattach-name");
-            if (reattachName) reattachName.textContent = name || "";
+            if (reattachName) reattachName.textContent = cleanName;
         }
 
         function setStatusMessage(msg) {
@@ -4314,6 +4326,7 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
 
         async function saveAndExportPostGameJson() {
             const videoFilename = getVideoFilename();
+            const sessionName = getSessionName() || `PostGame_${videoFilename}`;
             const sortedAnnotations = (Array.isArray(currentAnnotations) ? currentAnnotations.slice() : [])
                 .sort((a, b) => (parseFloat(a.start_time) || 0) - (parseFloat(b.start_time) || 0));
             const recordCount = sortedAnnotations.length;
@@ -4321,6 +4334,7 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
             const blob = new Blob(
                 [JSON.stringify({
                     video_filename: videoFilename,
+                    session_name: sessionName,
                     record_count: recordCount,
                     notations_count: recordCount,
                     annotations: sortedAnnotations,
@@ -4343,7 +4357,7 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
                     credentials: "same-origin",
                     body: JSON.stringify({
                         video_filename: videoFilename,
-                        session_name: `PostGame_${videoFilename}`,
+                        session_name: sessionName,
                         annotations: sortedAnnotations,
                         record_count: recordCount,
                         notations_count: recordCount,
@@ -4390,12 +4404,11 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
                 fileInput.addEventListener("change", function () {
                     if (fileInput.files && fileInput.files.length) {
                         attachLocalVideoFile(fileInput.files[0]);
-                        renderAnnotationsList([]);
                     }
                 });
             }
 
-            const cached = filename ? PG_BLOB_STORE.get(filename) : null;
+            const cached = filename && filename !== "Load Same Local Video" ? PG_BLOB_STORE.get(filename) : null;
             if (cached) {
                 attachLocalVideoFile(cached);
             } else if (reattachStrip) {
