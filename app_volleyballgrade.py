@@ -3506,21 +3506,15 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
     </style>
 </head>
 <body>
-    {{ shared_nav | safe }}
+
 """ + SESSION_TOP_BAR_HTML + """
     <div class="annotator-shell" id="postgame-workspace" data-video-filename="{{ video_filename or '2024-07-27_18-21-09.mp4' }}">
-        <div class="top-actions-row">
-            <a href="/postgame-mode" class="back-link">&larr; Back to Sessions Dashboard</a>
-            <div class="right-actions">
-                <button type="button" class="btn btn-cyan" onclick="createNewPostGameSession()">+ Create New Session</button>
-                <button type="button" class="btn btn-green" onclick="saveAndExportPostGameJson()">Save / Export JSON</button>
-            </div>
-        </div>
+
 
         <h1 class="session-heading">Session: <span id="pg-session-video-name">{{ video_filename or "2024-07-27_18-21-09.mp4" }}</span></h1>
 
         <div id="pg-reattach-strip" class="reattach-strip">
-            <span>Select local video <strong id="pg-reattach-name">{{ video_filename or "" }}</strong> to play locally (0 MB uploaded):</span>
+            <span>Select local video <strong id="pg-reattach-name">{{ video_filename or "" }}</strong> to play locally:</span>
             <label class="btn btn-blue" style="cursor: pointer; margin: 0;">
                 Choose Video File
                 <input
