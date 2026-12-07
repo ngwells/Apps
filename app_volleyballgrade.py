@@ -680,6 +680,31 @@ def _parse_json_dict(raw_value) -> dict:
             return {}
     return {}
 
+def _extract_postgame_annotations(payload: dict, video_filename: str) -> list:
+    if not isinstance(payload, dict):
+        payload = {}
+
+    # Check common top-level keys where annotations/records might be stored
+    for key in ("annotations", "segments", "records", "entries", "items"):
+        val = payload.get(key)
+        if isinstance(val, list) and len(val) > 0:
+            return [dict(item) for item in val if isinstance(item, dict)]
+
+    # Check nested inside a bundle or session dict
+    bundle = payload.get("bundle")
+    if isinstance(bundle, dict):
+        for key in ("annotations", "segments", "records", "entries", "items"):
+            val = bundle.get(key)
+            if isinstance(val, list) and len(val) > 0:
+                return [dict(item) for item in val if isinstance(item, dict)]
+
+    if video_filename:
+        disk_anns = _load_postgame_annotations(video_filename)
+        if isinstance(disk_anns, list) and len(disk_anns) > 0:
+            return [dict(item) for item in disk_anns if isinstance(item, dict)]
+
+    return []
+
 
 def _list_postgame_video_sessions() -> list:
     sessions_by_key = {}
@@ -715,16 +740,15 @@ def _list_postgame_video_sessions() -> list:
                     payload = _parse_json_dict(row[1]) if len(row) > 1 else {}
                     updated_at = row[2] if len(row) > 2 else None
 
+                if not isinstance(payload, dict):
+                    payload = {}
+
                 raw_video = (payload.get("video_filename") or "").strip()
                 if not raw_video and s_name.startswith("PostGame_"):
                     raw_video = s_name[len("PostGame_"):].strip()
                 video_filename = secure_filename(raw_video) if raw_video else ""
 
-                annotations = payload.get("annotations")
-                if not isinstance(annotations, list):
-                    annotations = _load_postgame_annotations(video_filename) if video_filename else []
-                if not isinstance(annotations, list):
-                    annotations = []
+                annotations = _extract_postgame_annotations(payload, video_filename)
 
                 sorted_anns = [dict(item) for item in annotations if isinstance(item, dict)]
                 sorted_anns.sort(key=lambda item: _safe_float_time(item.get("start_time"), 0.0))
@@ -749,8 +773,8 @@ def _list_postgame_video_sessions() -> list:
                     "annotations": sorted_anns,
                     "updated_at": updated_at.isoformat() if hasattr(updated_at, "isoformat") else (str(updated_at) if updated_at else ""),
                 }
-        except Exception:
-            pass
+        except Exception as exc:
+            app.logger.warning("Failed to list DB Post-Game sessions: %s", exc)
 
     # 2. Include any transcript files on disk not already present from the DB
     if os.path.isdir(POSTGAME_DATA_DIR):
@@ -778,10 +802,12 @@ def _list_postgame_video_sessions() -> list:
                     "annotations": sorted_anns,
                     "updated_at": "",
                 }
-        except Exception:
-            pass
+        except Exception as exc:
+            app.logger.warning("Failed to list disk Post-Game transcript sessions: %s", exc)
 
     return list(sessions_by_key.values())
+
+
 
 def _safe_float_time(value, default: float = 0.0) -> float:
     if value is None:
@@ -1389,29 +1415,67 @@ def api_load_session(session_id):
     session["active_mode"] = row.get("mode_name") or ("Post Game Mode" if is_postgame else "TryOut Mode")
 
     if is_postgame:
-        raw_annotations = bundle.get("annotations") if isinstance(bundle, dict) else []
-        if isinstance(raw_annotations, str):
-            try:
-                raw_annotations = json.loads(raw_annotations)
-            except Exception:
-                raw_annotations = []
-        annotations = [dict(item) for item in raw_annotations if isinstance(item, dict)] if isinstance(raw_annotations, list) else []
-
         raw_video = (bundle.get("video_filename") or "").strip() if isinstance(bundle, dict) else ""
+        if not raw_video:
+            raw_session_name = (row.get("session_name") or bundle.get("session_name") or "").strip() if isinstance(bundle, dict) else (row.get("session_name") or "").strip()
+            if raw_session_name.startswith("PostGame_"):
+                raw_video = raw_session_name[len("PostGame_"):].strip()
         clean_video = "" if raw_video in ("", "Load Same Local Video") else secure_filename(raw_video)
-        loaded_session_name = (row.get("session_name") or bundle.get("session_name") or "").strip()
+
+        extracted = []
+        candidate_containers = [bundle] if isinstance(bundle, dict) else []
+        if isinstance(bundle, dict):
+            for nested_key in ("bundle", "data", "session_data", "payload"):
+                nested_val = bundle.get(nested_key)
+                if isinstance(nested_val, dict):
+                    candidate_containers.append(nested_val)
+
+        for container in candidate_containers:
+            for key in ("annotations", "segments", "records", "entries", "items"):
+                val = container.get(key)
+                if isinstance(val, str):
+                    try:
+                        val = json.loads(val)
+                    except Exception:
+                        val = None
+                if isinstance(val, list) and len(val) > 0:
+                    extracted = [dict(item) for item in val if isinstance(item, dict)]
+                    break
+            if extracted:
+                break
+
+        if not extracted and clean_video:
+            try:
+                disk_anns = _load_postgame_annotations(clean_video)
+                if isinstance(disk_anns, list):
+                    extracted = [dict(item) for item in disk_anns if isinstance(item, dict)]
+            except Exception as load_exc:
+                print(f"[api_load_session] Failed loading disk annotations: {load_exc}")
+
+        extracted.sort(key=lambda item: _safe_float_time(item.get("start_time"), 0.0))
+        loaded_session_name = (row.get("session_name") or (bundle.get("session_name") if isinstance(bundle, dict) else "") or "").strip()
 
         if clean_video:
             try:
-                _save_postgame_annotations(clean_video, annotations)
+                _save_postgame_annotations(clean_video, extracted)
             except Exception as save_exc:
                 print(f"[api_load_session] Failed syncing postgame disk annotations: {save_exc}")
 
+        # Keep normalized annotations on bundle too so frontend/template consumers see them
+        if isinstance(bundle, dict):
+            bundle["annotations"] = extracted
+            bundle["record_count"] = len(extracted)
+            if loaded_session_name:
+                bundle["session_name"] = loaded_session_name
+            if clean_video:
+                bundle["video_filename"] = clean_video
+
+        session["loaded_session_bundle"] = bundle
         session["postgame_loaded_session"] = {
             "session_name": loaded_session_name,
             "video_filename": clean_video,
-            "annotations": annotations,
-            "record_count": len(annotations),
+            "annotations": extracted,
+            "record_count": len(extracted),
         }
     else:
         if isinstance(bundle, dict):
@@ -1455,6 +1519,9 @@ def open_session(filename):
         return redirect(url_for("login"))
 
     safe_filename = os.path.basename(filename)
+    if safe_filename != filename or not safe_filename:
+        return redirect(url_for("index"))
+
     fpath = os.path.join(SESSIONS_DIR, safe_filename)
     if not os.path.exists(fpath):
         return redirect(url_for("index"))
@@ -1463,12 +1530,53 @@ def open_session(filename):
         bundle = json.load(f)
 
     loaded_mode = restore_full_session_bundle(bundle)
+    normalized_mode = (loaded_mode or "").strip().lower()
+
+    if "post" in normalized_mode:
+        raw_video = (bundle.get("video_filename") or "").strip() if isinstance(bundle, dict) else ""
+        if not raw_video and safe_filename.startswith("PostGame_"):
+            raw_video = safe_filename[len("PostGame_"):].strip()
+        clean_video = "" if raw_video in ("", "Load Same Local Video") else secure_filename(raw_video)
+
+        extracted = _extract_postgame_annotations(bundle, clean_video) if isinstance(bundle, dict) else []
+        extracted.sort(key=lambda item: _safe_float_time(item.get("start_time"), 0.0))
+
+        loaded_session_name = (
+            (bundle.get("session_name") if isinstance(bundle, dict) else "")
+            or safe_filename
+        ).strip()
+
+        if clean_video:
+            try:
+                _save_postgame_annotations(clean_video, extracted)
+            except Exception as save_exc:
+                print(f"[open_session] Failed syncing postgame disk annotations: {save_exc}")
+
+        if isinstance(bundle, dict):
+            bundle["annotations"] = extracted
+            bundle["record_count"] = len(extracted)
+            if loaded_session_name:
+                bundle["session_name"] = loaded_session_name
+            if clean_video:
+                bundle["video_filename"] = clean_video
+
+        session["active_mode"] = "Post Game Mode"
+        session["loaded_session_bundle"] = bundle
+        session["postgame_loaded_session"] = {
+            "session_name": loaded_session_name,
+            "video_filename": clean_video,
+            "annotations": extracted,
+            "record_count": len(extracted),
+        }
+        return redirect(url_for("postgame_mode"))
+
     mode_route_map = {
-        "TryOut Mode": url_for("tryout_mode"),
-        "Practice Mode": url_for("practice_mode"),
-        "Post Game Mode": url_for("postgame_mode"),
+        "tryout mode": url_for("tryout_mode"),
+        "tryout": url_for("tryout_mode"),
+        "practice mode": url_for("practice_mode"),
+        "practice": url_for("practice_mode"),
     }
-    return redirect(mode_route_map.get(loaded_mode, url_for("tryout_mode")))
+    return redirect(mode_route_map.get(normalized_mode, url_for("tryout_mode")))
 
 
 @app.route("/start-mode/<mode_name>", methods=["GET"])
