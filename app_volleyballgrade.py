@@ -785,15 +785,18 @@ def _list_postgame_video_sessions() -> list:
 
 def _persist_postgame_session_to_db(
     user_id,
-    video_filename: str,
-    session_name: str,
+    video_filename: str = "",
+    session_name: str = "",
     annotations: list | None = None,
     record_count: int | None = None,
 ) -> int:
     if not user_id or not str(user_id).strip():
         return 0
 
-    clean_video = secure_filename((video_filename or "").strip())
+    uid = str(user_id).strip()
+    raw_video = (video_filename or "").strip()
+    clean_video = "" if raw_video in ("", "Load Same Local Video") else secure_filename(raw_video)
+
     clean_session = (session_name or "").strip() or (
         f"PostGame_{clean_video}" if clean_video else "PostGame_Session"
     )
@@ -807,20 +810,37 @@ def _persist_postgame_session_to_db(
     clean_annotations = [dict(item) for item in raw_items if isinstance(item, dict)]
     clean_annotations.sort(key=lambda item: _safe_float_time(item.get("start_time"), 0.0))
 
-    total_records = len(clean_annotations)
-
-    payload_bundle = {
-        "mode": "postgame",
-        "video_filename": clean_video,
-        "session_name": clean_session,
-        "annotations": clean_annotations,
-        "record_count": total_records,
-        "notations_count": total_records,
-        "saved_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
-    }
+    total_records = len(clean_annotations) if record_count is None else max(0, int(record_count))
 
     with _get_db_conn() as conn:
         with conn.cursor() as cur:
+            existing_bundle = {}
+            cur.execute(
+                f"""
+                SELECT data_json
+                FROM {SESSIONS_TABLE}
+                WHERE user_id = %s AND session_name = %s
+                ORDER BY updated_at DESC
+                LIMIT 1
+                """,
+                (uid, clean_session),
+            )
+            row = cur.fetchone()
+            if row:
+                raw_dj = row.get("data_json") if isinstance(row, dict) else row[0]
+                existing_bundle = _parse_json_dict(raw_dj)
+
+            payload_bundle = dict(existing_bundle) if isinstance(existing_bundle, dict) else {}
+            payload_bundle.update({
+                "mode": "postgame",
+                "video_filename": clean_video,
+                "session_name": clean_session,
+                "annotations": clean_annotations,
+                "record_count": total_records,
+                "notations_count": total_records,
+                "saved_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+            })
+
             cur.execute(
                 f"""
                 INSERT INTO {SESSIONS_TABLE} (user_id, session_name, mode, data_json, updated_at)
@@ -831,29 +851,29 @@ def _persist_postgame_session_to_db(
                     data_json = EXCLUDED.data_json,
                     updated_at = NOW()
                 """,
-                (str(user_id).strip(), clean_session, "Post-Game Mode", json.dumps(payload_bundle)),
+                (uid, clean_session, "Post-Game Mode", json.dumps(payload_bundle)),
             )
         conn.commit()
     return total_records
 
-def _safe_float_time(value, default: float = 0.0) -> float:
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return default
-
 
 @app.route("/save_transcript", methods=["POST"])
 def save_transcript():
-    video_filename = secure_filename((request.form.get("video_filename") or "").strip())
+    raw_video = (request.form.get("video_filename") or "").strip()
+    if not raw_video or raw_video == "Load Same Local Video":
+        return jsonify({"success": False, "error": "Choose a local video file first before saving annotations."}), 400
+
+    video_filename = secure_filename(raw_video)
+    if not video_filename:
+        return jsonify({"success": False, "error": "No active video selected"}), 400
+
+    session_name = (request.form.get("session_name") or f"PostGame_{video_filename}").strip()
     start_time = (request.form.get("start_time") or "0.0").strip()
     end_time = (request.form.get("end_time") or start_time).strip()
     transcript_text = (request.form.get("text") or "").strip()
 
     if not transcript_text:
         return jsonify({"success": False, "error": "Empty notation text"}), 400
-    if not video_filename:
-        return jsonify({"success": False, "error": "No active video selected"}), 400
 
     annotations = _load_postgame_annotations(video_filename)
     if not isinstance(annotations, list):
@@ -870,36 +890,77 @@ def save_transcript():
     updated_annotations = saved_result if isinstance(saved_result, list) else annotations
     updated_annotations.sort(key=lambda item: _safe_float_time(item.get("start_time"), 0.0))
 
+    user_id = session.get("user_id")
+    if user_id:
+        try:
+            _persist_postgame_session_to_db(
+                user_id=user_id,
+                video_filename=video_filename,
+                session_name=session_name,
+                annotations=updated_annotations,
+                record_count=len(updated_annotations),
+            )
+        except Exception:
+            pass
+
     return jsonify({
         "success": True,
         "start_time": start_time,
         "end_time": end_time,
         "text": transcript_text,
+        "record_count": len(updated_annotations),
         "notations_count": len(updated_annotations),
         "annotations": updated_annotations,
     })
 
-
 @app.route("/clear_annotations", methods=["POST"])
 def clear_annotations():
-    video_filename = secure_filename((request.form.get("video_filename") or "").strip())
-    if not video_filename:
+    payload = request.get_json(silent=True) or {}
+    raw_video = (request.form.get("video_filename") or payload.get("video_filename") or "").strip()
+    raw_session = (request.form.get("session_name") or payload.get("session_name") or "").strip()
+
+    video_filename = ""
+    if raw_video and raw_video != "Load Same Local Video":
+        video_filename = secure_filename(raw_video)
+
+    session_name = raw_session or (f"PostGame_{video_filename}" if video_filename else "")
+    if not video_filename and not session_name:
         return jsonify({"success": False, "error": "No active video selected"}), 400
 
-    _save_postgame_annotations(video_filename, [])
-    t_path = _postgame_transcript_path(video_filename)
-    if os.path.exists(t_path):
+    if video_filename:
+        _save_postgame_annotations(video_filename, [])
+        t_path = _postgame_transcript_path(video_filename)
+        if os.path.exists(t_path):
+            try:
+                os.remove(t_path)
+            except OSError:
+                pass
+
+    persisted = False
+    user_id = session.get("user_id")
+    if user_id and session_name:
         try:
-            os.remove(t_path)
-        except OSError:
-            pass
+            persisted = bool(
+                _persist_postgame_session_to_db(
+                    user_id=user_id,
+                    video_filename=video_filename,
+                    session_name=session_name,
+                    annotations=[],
+                    record_count=0,
+                )
+            )
+        except Exception:
+            persisted = False
 
     return jsonify({
         "success": True,
+        "video_filename": video_filename,
+        "session_name": session_name,
+        "record_count": 0,
         "notations_count": 0,
         "annotations": [],
+        "persisted": persisted,
     })
-
 
 
 
@@ -1602,16 +1663,29 @@ def postgame_clear_annotations():
 
 @app.route("/postgame-mode/save-session-db", methods=["POST"])
 def postgame_save_session_db():
-    data = request.get_json(silent=True) or {}
-    video_filename = secure_filename((data.get("video_filename") or "").strip())
-    if not video_filename:
-        return jsonify({"success": False, "error": "No active video selected"}), 400
+    if "user_id" not in session:
+        return jsonify({"success": False, "error": "Authentication required"}), 401
 
-    session_name = (data.get("session_name") or f"PostGame_{video_filename}").strip()
+    user_id = str(session.get("user_id") or _current_user_id() or "").strip()
+    if not user_id:
+        return jsonify({"success": False, "error": "Authentication required"}), 401
+
+    data = request.get_json(silent=True) or {}
+    raw_video = (data.get("video_filename") or "").strip()
+    raw_session = (data.get("session_name") or "").strip()
+
+    clean_video = ""
+    if raw_video and raw_video != "Load Same Local Video":
+        clean_video = secure_filename(raw_video)
+
+    if not clean_video and not raw_session:
+        return jsonify({"success": False, "error": "Choose a local video file first before saving session."}), 400
+
+    session_name = raw_session or (f"PostGame_{clean_video}" if clean_video else "PostGame_Session")
     explicit_clear = bool(data.get("clear_annotations"))
 
     raw_annotations = data.get("annotations")
-    disk_annotations = _load_postgame_annotations(video_filename)
+    disk_annotations = _load_postgame_annotations(clean_video) if clean_video else []
     if not isinstance(disk_annotations, list):
         disk_annotations = []
 
@@ -1625,12 +1699,13 @@ def postgame_save_session_db():
     clean_annotations = [dict(item) for item in annotations if isinstance(item, dict)]
     clean_annotations.sort(key=lambda item: _safe_float_time(item.get("start_time"), 0.0))
 
-    _save_postgame_annotations(video_filename, clean_annotations)
-    record_count = len(clean_annotations)
+    if clean_video:
+        _save_postgame_annotations(clean_video, clean_annotations)
 
+    record_count = len(clean_annotations)
     persisted = _persist_postgame_session_to_db(
-        user_id=_current_user_id(),
-        video_filename=video_filename,
+        user_id=user_id,
+        video_filename=clean_video,
         session_name=session_name,
         annotations=clean_annotations,
         record_count=record_count,
@@ -1638,7 +1713,7 @@ def postgame_save_session_db():
 
     return jsonify({
         "success": True,
-        "video_filename": video_filename,
+        "video_filename": clean_video or "Load Same Local Video",
         "session_name": session_name,
         "record_count": record_count,
         "notations_count": record_count,
@@ -4241,8 +4316,12 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
                 const paddedEnd = paddedEndNum.toFixed(1);
 
                 const videoFilename = getVideoFilename();
+                const sessionName = getSessionName();
                 const params = new URLSearchParams();
                 params.set("video_filename", videoFilename);
+                if (sessionName) {
+                    params.set("session_name", sessionName);
+                }
                 params.set("start_time", paddedStart);
                 params.set("end_time", paddedEnd);
                 params.set("text", spokenText);
@@ -4286,8 +4365,12 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
 
         async function clearAllPostGameAnnotations() {
             const videoFilename = getVideoFilename();
+            const sessionName = getSessionName();
             const params = new URLSearchParams();
             params.set("video_filename", videoFilename);
+            if (sessionName) {
+                params.set("session_name", sessionName);
+            }
 
             try {
                 const res = await fetch("/clear_annotations", {
@@ -4433,7 +4516,6 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
 </body>
 </html>
 """
-
 
 
 
