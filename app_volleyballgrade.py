@@ -480,6 +480,28 @@ def _extract_record_count(bundle: dict) -> int:
             return int(cnt)
     return 0
 
+def _postgame_annotation_count(bundle_obj) -> int:
+    if isinstance(bundle_obj, str):
+        try:
+            bundle_obj = json.loads(bundle_obj)
+        except Exception:
+            bundle_obj = {}
+    if not isinstance(bundle_obj, dict):
+        return 0
+
+    anns = bundle_obj.get("annotations")
+    if isinstance(anns, list):
+        return len(anns)
+
+    for key in ("record_count", "notations_count"):
+        val = bundle_obj.get(key)
+        if isinstance(val, (int, float)):
+            return int(val)
+    return 0
+
+
+
+
 def _classify_mode_slug(mode_text: str, filename: str = "") -> str:
     combined = f"{mode_text or ''} {filename or ''}".lower()
     if "practice" in combined:
@@ -487,6 +509,8 @@ def _classify_mode_slug(mode_text: str, filename: str = "") -> str:
     if "post" in combined:
         return "postgame"
     return "tryout"
+
+
 
 
 def _unpack_session_bundle(raw_data) -> dict:
