@@ -461,15 +461,24 @@ def _mode_redirect_url(mode_slug: str) -> str:
     }.get(mode_slug, "/tryout-mode")
 
 
+
+
+
+
+
+
 def _extract_record_count(bundle: dict) -> int:
     if not isinstance(bundle, dict):
         return 0
-    for key in ("cached_processed", "cached_raw", "records", "evaluations"):
+    for key in ("cached_processed", "cached_raw", "records", "evaluations", "annotations"):
         val = bundle.get(key)
         if isinstance(val, list) and len(val) > 0:
             return len(val)
+    for count_key in ("record_count", "notations_count"):
+        cnt = bundle.get(count_key)
+        if isinstance(cnt, (int, float)) and int(cnt) > 0:
+            return int(cnt)
     return 0
-
 
 def _classify_mode_slug(mode_text: str, filename: str = "") -> str:
     combined = f"{mode_text or ''} {filename or ''}".lower()
@@ -586,25 +595,119 @@ def _save_postgame_annotations(video_filename: str, annotations: list) -> list:
     return cleaned
 
 
+def _parse_json_dict(raw_value) -> dict:
+    if isinstance(raw_value, dict):
+        return raw_value
+    if isinstance(raw_value, str) and raw_value.strip():
+        try:
+            parsed = json.loads(raw_value)
+            return parsed if isinstance(parsed, dict) else {}
+        except Exception:
+            return {}
+    return {}
+
+
 def _list_postgame_video_sessions() -> list:
-    sessions = []
-    if not os.path.exists(POSTGAME_UPLOAD_DIR):
-        return sessions
+    sessions_by_key = {}
+    user_id = session.get("user_id")
 
-    for fname in sorted(os.listdir(POSTGAME_UPLOAD_DIR)):
-        full_path = os.path.join(POSTGAME_UPLOAD_DIR, fname)
-        if not os.path.isfile(full_path) or "." not in fname:
-            continue
-        ext = fname.rsplit(".", 1)[1].lower()
-        if ext in ALLOWED_EXTENSIONS:
-            annotations = _load_postgame_annotations(fname)
-            sessions.append({
-                "filename": fname,
-                "notations_count": len(annotations),
-            })
+    # 1. Load persisted Post-Game sessions from the database for the current user
+    if user_id:
+        try:
+            with _get_db_conn() as conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        f"""
+                        SELECT session_name, data_json, updated_at
+                        FROM {SESSIONS_TABLE}
+                        WHERE user_id = %s
+                          AND (
+                              mode = %s
+                              OR data_json->>'mode' = %s
+                          )
+                        ORDER BY updated_at DESC
+                        """,
+                        (str(user_id), "Post-Game Mode", "postgame"),
+                    )
+                    rows = cur.fetchall() or []
 
-    return sessions
+            for row in rows:
+                if isinstance(row, dict):
+                    s_name = (row.get("session_name") or "").strip()
+                    payload = _parse_json_dict(row.get("data_json"))
+                    updated_at = row.get("updated_at")
+                else:
+                    s_name = (row[0] or "").strip() if len(row) > 0 else ""
+                    payload = _parse_json_dict(row[1]) if len(row) > 1 else {}
+                    updated_at = row[2] if len(row) > 2 else None
 
+                raw_video = (payload.get("video_filename") or "").strip()
+                if not raw_video and s_name.startswith("PostGame_"):
+                    raw_video = s_name[len("PostGame_"):].strip()
+                video_filename = secure_filename(raw_video) if raw_video else ""
+
+                annotations = payload.get("annotations")
+                if not isinstance(annotations, list):
+                    annotations = _load_postgame_annotations(video_filename) if video_filename else []
+                if not isinstance(annotations, list):
+                    annotations = []
+
+                sorted_anns = [dict(item) for item in annotations if isinstance(item, dict)]
+                sorted_anns.sort(key=lambda item: _safe_float_time(item.get("start_time"), 0.0))
+
+                if len(sorted_anns) > 0:
+                    record_count = len(sorted_anns)
+                else:
+                    raw_cnt = payload.get("record_count", payload.get("notations_count", 0))
+                    try:
+                        record_count = max(0, int(raw_cnt))
+                    except (TypeError, ValueError):
+                        record_count = 0
+
+                display_name = s_name or (f"PostGame_{video_filename}" if video_filename else "PostGame_Session")
+                dedupe_key = video_filename or display_name
+
+                sessions_by_key[dedupe_key] = {
+                    "session_name": display_name,
+                    "video_filename": video_filename,
+                    "record_count": record_count,
+                    "notations_count": record_count,
+                    "annotations": sorted_anns,
+                    "updated_at": updated_at.isoformat() if hasattr(updated_at, "isoformat") else (str(updated_at) if updated_at else ""),
+                }
+        except Exception:
+            pass
+
+    # 2. Include any transcript files on disk not already present from the DB
+    if os.path.isdir(POSTGAME_DATA_DIR):
+        try:
+            for fname in sorted(os.listdir(POSTGAME_DATA_DIR)):
+                if not fname.endswith("_transcript.json"):
+                    continue
+                base_video = fname[: -len("_transcript.json")].strip()
+                video_filename = secure_filename(base_video) if base_video else base_video
+                if not video_filename or video_filename in sessions_by_key:
+                    continue
+
+                file_anns = _load_postgame_annotations(video_filename)
+                if not isinstance(file_anns, list):
+                    file_anns = []
+                sorted_anns = [dict(item) for item in file_anns if isinstance(item, dict)]
+                sorted_anns.sort(key=lambda item: _safe_float_time(item.get("start_time"), 0.0))
+                record_count = len(sorted_anns)
+
+                sessions_by_key[video_filename] = {
+                    "session_name": f"PostGame_{video_filename}",
+                    "video_filename": video_filename,
+                    "record_count": record_count,
+                    "notations_count": record_count,
+                    "annotations": sorted_anns,
+                    "updated_at": "",
+                }
+        except Exception:
+            pass
+
+    return list(sessions_by_key.values())
 
 def _persist_postgame_session_to_db(
     user_id,
@@ -1205,6 +1308,67 @@ def practice_mode():
         active_mode="Practice Mode",
     )
 
+def _extract_postgame_bundle_annotations(bundle: dict) -> list:
+    if not isinstance(bundle, dict):
+        return []
+    raw_data = bundle.get("data_json")
+    if isinstance(raw_data, str):
+        try:
+            raw_data = json.loads(raw_data)
+        except Exception:
+            raw_data = {}
+
+    for source in (bundle, raw_data if isinstance(raw_data, dict) else {}):
+        anns = source.get("annotations")
+        if isinstance(anns, list) and len(anns) > 0:
+            sorted_anns = [dict(row) for row in anns if isinstance(row, dict)]
+            sorted_anns.sort(key=lambda item: _safe_float_time(item.get("start_time"), 0.0))
+            return sorted_anns
+    return []
+
+
+def _load_db_postgame_annotations(user_id, video_filename: str, session_name: str | None = None) -> list:
+    if not user_id:
+        return []
+    safe_video = secure_filename((video_filename or "").strip())
+    clean_session = (session_name or "").strip()
+    try:
+        with _get_db_conn() as conn:
+            with conn.cursor() as cur:
+                if clean_session:
+                    cur.execute(
+                        f"""
+                        SELECT data_json
+                        FROM {SESSIONS_TABLE}
+                        WHERE user_id = %s AND session_name = %s
+                        ORDER BY updated_at DESC
+                        LIMIT 1
+                        """,
+                        (str(user_id), clean_session),
+                    )
+                else:
+                    cur.execute(
+                        f"""
+                        SELECT data_json
+                        FROM {SESSIONS_TABLE}
+                        WHERE user_id = %s
+                          AND (
+                              data_json->>'video_filename' = %s
+                              OR session_name = %s
+                          )
+                        ORDER BY updated_at DESC
+                        LIMIT 1
+                        """,
+                        (str(user_id), safe_video, f"PostGame_{safe_video}"),
+                    )
+                row = cur.fetchone()
+                if row:
+                    payload = row if isinstance(row, dict) else {"data_json": row[0]}
+                    return _extract_postgame_bundle_annotations(payload)
+    except Exception:
+        pass
+    return []
+
 
 @app.route("/postgame-mode", methods=["GET"])
 def postgame_mode():
@@ -1212,9 +1376,27 @@ def postgame_mode():
         return redirect(url_for("login"))
     session["active_mode"] = "Post Game Mode"
     session["active_mode_slug"] = "postgame"
-    selected_video = secure_filename((request.args.get("video") or "").strip())
+
+    raw_video = (request.args.get("video") or request.args.get("video_filename") or "").strip()
+    selected_video = secure_filename(raw_video) if raw_video else "2024-07-27_18-21-09.mp4"
+    selected_session = (request.args.get("session") or request.args.get("session_name") or "").strip()
+
     annotations = _load_postgame_annotations(selected_video) if selected_video else []
+    if not isinstance(annotations, list):
+        annotations = []
+
+    if not annotations and selected_video:
+        db_annotations = _load_db_postgame_annotations(
+            user_id=session.get("user_id"),
+            video_filename=selected_video,
+            session_name=selected_session or None,
+        )
+        if db_annotations:
+            annotations = _save_postgame_annotations(selected_video, db_annotations)
+
+    annotations.sort(key=lambda item: _safe_float_time(item.get("start_time"), 0.0))
     postgame_sessions = _list_postgame_video_sessions()
+
     return render_template_string(
         POSTGAME_MODE_HTML,
         shared_nav=SHARED_NAV,
@@ -1223,7 +1405,6 @@ def postgame_mode():
         annotations=annotations,
         postgame_sessions=postgame_sessions,
     )
-
 ALLOW_ANY_VIDEO_EXTENSION = True
 
 
