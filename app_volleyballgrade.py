@@ -3356,15 +3356,51 @@ async function triggerTopBarSave() {
             return;
         }
 
+        const rootEl = document.getElementById('postgame-workspace');
+        const rootVideo = rootEl ? (rootEl.dataset.videoFilename || '').trim() : '';
+        let storedVideo = '';
+        try {
+            storedVideo = (sessionStorage.getItem('eb_pg_video_filename') || '').trim();
+        } catch (_) {}
+
+        const pgVideoFilename = (
+            (typeof resolvePostgameVideoFilename === 'function' ? resolvePostgameVideoFilename() : '') ||
+            (window.postgameVideoFilename || '').trim() ||
+            (rootVideo && rootVideo !== 'Load Same Local Video' ? rootVideo : '') ||
+            (storedVideo && storedVideo !== 'Load Same Local Video' ? storedVideo : '') ||
+            (typeof expPayload.bundle.video_filename === 'string' ? expPayload.bundle.video_filename.trim() : '') ||
+            ''
+        ).split(/[\\/]/).pop().trim();
+
+        const bundlePayload = Object.assign({}, expPayload.bundle);
+        if (slug === 'postgame') {
+            bundlePayload.video_filename = pgVideoFilename;
+            if (!bundlePayload.session_name && pgVideoFilename) {
+                bundlePayload.session_name = `PostGame_${pgVideoFilename}`;
+            }
+        }
+
+        const saveBody = {
+            mode_slug: slug,
+            mode: modeName,
+            session_name: expPayload.filename || (slug === 'postgame' && pgVideoFilename ? `PostGame_${pgVideoFilename}` : null),
+            bundle: bundlePayload
+        };
+
+        if (slug === 'postgame') {
+            saveBody.video_filename = pgVideoFilename;
+            if (window.postgameActiveSessionId) {
+                saveBody.session_id = String(window.postgameActiveSessionId).trim();
+            }
+            if (Array.isArray(window.postgameAnnotations)) {
+                saveBody.annotations = window.postgameAnnotations;
+            }
+        }
+
         const saveRes = await fetch('/api/sessions/save', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-                mode_slug: slug,
-                mode: modeName,
-                session_name: expPayload.filename || null,
-                bundle: expPayload.bundle
-            })
+            body: JSON.stringify(saveBody)
         });
         const saveData = await saveRes.json();
         if (!saveRes.ok || !saveData.ok) {
@@ -3373,8 +3409,18 @@ async function triggerTopBarSave() {
             return;
         }
 
+        if (slug === 'postgame' && typeof hydratePostgameSessionState === 'function') {
+            hydratePostgameSessionState({
+                id: saveData.session_id || window.postgameActiveSessionId,
+                session_name: saveData.session_name || bundlePayload.session_name,
+                video_filename: saveData.video_filename || pgVideoFilename,
+                annotations: Array.isArray(saveData.annotations) ? saveData.annotations : bundlePayload.annotations
+            });
+        }
+
         if (feedbackEl) {
-            feedbackEl.textContent = `✓ Saved ${saveData.session.name}`;
+            const savedLabel = (saveData.session && saveData.session.name) || saveData.session_name || bundlePayload.session_name || 'session';
+            feedbackEl.textContent = `✓ Saved ${savedLabel}`;
             setTimeout(() => { feedbackEl.textContent = ''; }, 4000);
         }
     } catch (err) {
@@ -3382,7 +3428,6 @@ async function triggerTopBarSave() {
         if (feedbackEl) feedbackEl.textContent = '';
     }
 }
-
 function triggerTopBarLoad() {
     const input = document.getElementById('topBarSessionFile');
     if (input) input.click();
@@ -4556,21 +4601,24 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
             const pickedFile = fileInput && fileInput.files ? fileInput.files[0] : undefined;
             const root = document.getElementById("postgame-workspace");
             const datasetVideo = root ? (root.dataset.videoFilename || "").trim() : "";
+            const storedVideo = (sessionStorage.getItem("eb_pg_video_filename") || "").trim();
             const headingEl = document.getElementById("pg-session-video-name") || document.getElementById("postgameSessionName");
             const headingText = (headingEl ? headingEl.textContent : "")
-                .replace(/^Session:\s*/i, "")
+                .replace(/^Session:\\s*/i, "")
                 .trim();
 
             const rawName = (
                 pickedFile?.name ||
                 (datasetVideo && datasetVideo !== "Load Same Local Video" ? datasetVideo : "") ||
                 (window.postgameVideoFilename && window.postgameVideoFilename !== "Load Same Local Video" ? window.postgameVideoFilename : "") ||
+                (storedVideo && storedVideo !== "Load Same Local Video" ? storedVideo : "") ||
                 (headingText && headingText !== "Load Same Local Video" ? headingText : "") ||
                 ""
-            ).trim();
+            ).split(/[\\/]/).pop().trim();
 
             if (rawName) {
                 window.postgameVideoFilename = rawName;
+                try { sessionStorage.setItem("eb_pg_video_filename", rawName); } catch (_) {}
             }
             return rawName;
         }
@@ -4678,8 +4726,10 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
             const url = URL.createObjectURL(file);
             activeBlobUrl = url;
             if (safeName) {
-                PG_BLOB_STORE.set(safeName, file);
-                setVideoFilename(safeName);
+                const baseName = safeName.split(/[\\/]/).pop().trim();
+                PG_BLOB_STORE.set(baseName, file);
+                setVideoFilename(baseName);
+                try { sessionStorage.setItem("eb_pg_video_filename", baseName); } catch (_) {}
             }
 
             video.src = url;
