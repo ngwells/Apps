@@ -647,6 +647,74 @@ def _persist_postgame_session_to_db(user_id: str, session_name: str, video_filen
         conn.commit()
     return notation_count
 
+
+def _safe_float_time(value, default: float = 0.0) -> float:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default
+
+
+@app.route("/save_transcript", methods=["POST"])
+def save_transcript():
+    video_filename = secure_filename((request.form.get("video_filename") or "").strip())
+    start_time = (request.form.get("start_time") or "0.0").strip()
+    end_time = (request.form.get("end_time") or start_time).strip()
+    transcript_text = (request.form.get("text") or "").strip()
+
+    if not transcript_text:
+        return jsonify({"success": False, "error": "Empty notation text"}), 400
+    if not video_filename:
+        return jsonify({"success": False, "error": "No active video selected"}), 400
+
+    annotations = _load_postgame_annotations(video_filename)
+    if not isinstance(annotations, list):
+        annotations = []
+
+    annotations.append({
+        "start_time": start_time,
+        "end_time": end_time,
+        "text": transcript_text,
+    })
+    annotations.sort(key=lambda item: _safe_float_time(item.get("start_time"), 0.0))
+
+    saved_result = _save_postgame_annotations(video_filename, annotations)
+    updated_annotations = saved_result if isinstance(saved_result, list) else annotations
+    updated_annotations.sort(key=lambda item: _safe_float_time(item.get("start_time"), 0.0))
+
+    return jsonify({
+        "success": True,
+        "start_time": start_time,
+        "end_time": end_time,
+        "text": transcript_text,
+        "notations_count": len(updated_annotations),
+        "annotations": updated_annotations,
+    })
+
+
+@app.route("/clear_annotations", methods=["POST"])
+def clear_annotations():
+    video_filename = secure_filename((request.form.get("video_filename") or "").strip())
+    if not video_filename:
+        return jsonify({"success": False, "error": "No active video selected"}), 400
+
+    _save_postgame_annotations(video_filename, [])
+    t_path = _postgame_transcript_path(video_filename)
+    if os.path.exists(t_path):
+        try:
+            os.remove(t_path)
+        except OSError:
+            pass
+
+    return jsonify({
+        "success": True,
+        "notations_count": 0,
+        "annotations": [],
+    })
+
+
+
+
 @app.route("/")
 def index():
     if "user_id" not in session:
@@ -3584,7 +3652,7 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
         </div>
     </div>
 
-    <script>
+   <script>
         const PG_BLOB_STORE = window.__EB_PG_BLOB_STORE__ || (window.__EB_PG_BLOB_STORE__ = new Map());
         const AUDIO_PAD_SEC = 2.0;
 
@@ -3674,7 +3742,9 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
         }
 
         function renderAnnotationsList(list) {
-            currentAnnotations = Array.isArray(list) ? list : [];
+            currentAnnotations = Array.isArray(list) ? list.slice() : [];
+            currentAnnotations.sort((a, b) => (parseFloat(a.start_time) || 0) - (parseFloat(b.start_time) || 0));
+
             const container = document.getElementById("pg-annotations-list");
             if (!container) return;
             container.replaceChildren();
@@ -3762,18 +3832,18 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
 
                     const liveText = `${finalSpokenText} ${interimSpokenText}`.trim();
                     if (liveText) {
-                        setStatusMessage(`Listening: "${liveText}"`);
+                        setStatusMessage(`Listening on local microphone: "${liveText}"`);
                     }
                 };
 
                 rec.onerror = function (event) {
                     const errCode = event && event.error ? event.error : "unknown";
                     if (errCode === "not-allowed" || errCode === "service-not-allowed") {
-                        setStatusMessage("Microphone permission denied. Enable microphone access for this site.");
+                        setStatusMessage("Microphone permission denied. Allow microphone access in your browser.");
                     } else if (errCode === "audio-capture") {
-                        setStatusMessage("No active local microphone found.");
+                        setStatusMessage("No active local microphone detected.");
                     } else if (errCode !== "no-speech" && errCode !== "aborted") {
-                        setStatusMessage(`Microphone error: ${errCode}`);
+                        setStatusMessage(`Microphone speech error: ${errCode}`);
                     }
                 };
 
@@ -3841,9 +3911,18 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
                     const res = await fetch("/save_transcript", {
                         method: "POST",
                         headers: { "Content-Type": "application/x-www-form-urlencoded" },
+                        credentials: "same-origin",
                         body: params.toString(),
                     });
-                    const data = await res.json();
+                    const rawText = await res.text();
+                    let data = null;
+                    try {
+                        data = JSON.parse(rawText);
+                    } catch (_) {
+                        setStatusMessage(`Error saving annotation: HTTP ${res.status} non-JSON response (${rawText.slice(0, 80)})`);
+                        return;
+                    }
+
                     if (res.ok && data && data.success) {
                         if (Array.isArray(data.annotations)) {
                             renderAnnotationsList(data.annotations);
@@ -3853,12 +3932,11 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
                                 end_time: data.end_time || paddedEnd,
                                 text: data.text || spokenText,
                             });
-                            currentAnnotations.sort((a, b) => parseFloat(a.start_time) - parseFloat(b.start_time));
                             renderAnnotationsList(currentAnnotations);
                         }
                         setStatusMessage(`Saved [${paddedStart}s - ${paddedEnd}s] (±2.0s pad): ${spokenText}`);
                     } else {
-                        setStatusMessage((data && data.error) || "Failed to save annotation.");
+                        setStatusMessage((data && data.error) || `Failed to save annotation (HTTP ${res.status}).`);
                     }
                 } catch (err) {
                     setStatusMessage(`Error saving annotation: ${err && err.message ? err.message : String(err)}`);
@@ -3875,14 +3953,23 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
                 const res = await fetch("/clear_annotations", {
                     method: "POST",
                     headers: { "Content-Type": "application/x-www-form-urlencoded" },
+                    credentials: "same-origin",
                     body: params.toString(),
                 });
-                const data = await res.json();
+                const rawText = await res.text();
+                let data = null;
+                try {
+                    data = JSON.parse(rawText);
+                } catch (_) {
+                    setStatusMessage(`Error clearing annotations: HTTP ${res.status} non-JSON response (${rawText.slice(0, 80)})`);
+                    return;
+                }
+
                 if (res.ok && data && data.success) {
                     renderAnnotationsList([]);
                     setStatusMessage("Cleared all annotations.");
                 } else {
-                    setStatusMessage((data && data.error) || "Could not clear annotations.");
+                    setStatusMessage((data && data.error) || `Could not clear annotations (HTTP ${res.status}).`);
                 }
             } catch (err) {
                 setStatusMessage(`Error clearing annotations: ${err && err.message ? err.message : String(err)}`);
@@ -3913,7 +4000,7 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
             URL.revokeObjectURL(downloadUrl);
 
             try {
-                await fetch("/postgame-mode/save-session-db", {
+                const res = await fetch("/postgame-mode/save-session-db", {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
                     credentials: "same-origin",
@@ -3922,7 +4009,14 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
                         session_name: `PostGame_${videoFilename}`,
                     }),
                 });
-                setStatusMessage("Exported JSON and synced Post-Game session.");
+                const rawText = await res.text();
+                let data = null;
+                try { data = JSON.parse(rawText); } catch (_) {}
+                if (res.ok && (!data || data.success !== false)) {
+                    setStatusMessage("Exported JSON and synced Post-Game session.");
+                } else {
+                    setStatusMessage(`Exported JSON file (DB sync returned HTTP ${res.status}).`);
+                }
             } catch (_) {
                 setStatusMessage("Exported JSON file.");
             }
@@ -3937,6 +4031,16 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
             if (video) {
                 video.addEventListener("timeupdate", updateCurrentTimeDisplay);
                 video.addEventListener("loadedmetadata", updateCurrentTimeDisplay);
+                video.addEventListener("error", function () {
+                    const code = video.error ? video.error.code : 0;
+                    const msgs = {
+                        1: "Video loading was aborted.",
+                        2: "A stream read issue occurred while reading the video.",
+                        3: "Unable to decode this video stream (codec or file issue).",
+                        4: "This video container or codec is not supported by your browser player.",
+                    };
+                    setStatusMessage(`${msgs[code] || "Video playback error."} (Code ${code || "unknown"})`);
+                });
             }
 
             if (fileInput) {
