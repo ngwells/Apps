@@ -3510,7 +3510,6 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
 """ + SESSION_TOP_BAR_HTML + """
     <div class="annotator-shell" id="postgame-workspace" data-video-filename="{{ video_filename or '2024-07-27_18-21-09.mp4' }}">
 
-
         <h1 class="session-heading">Session: <span id="pg-session-video-name">{{ video_filename or "2024-07-27_18-21-09.mp4" }}</span></h1>
 
         <div id="pg-reattach-strip" class="reattach-strip">
@@ -3567,7 +3566,7 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
         </div>
 
         <div id="pg-status-line" class="status-msg">
-            Hold "Hold to Speak Annotation" while speaking; timestamps automatically include 2.0s padding before and after.
+            Hold "Hold to Speak Annotation" while speaking into your microphone; timestamps automatically include 2.0s padding before and after.
         </div>
 
         <div class="annotations-section">
@@ -3598,6 +3597,7 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
         let speechRecognizer = null;
         let finalSpokenText = "";
         let interimSpokenText = "";
+        let stopSpeakTimer = null;
 
         function getVideoFilename() {
             const root = document.getElementById("postgame-workspace");
@@ -3707,6 +3707,10 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
         }
 
         function startHoldSpeak() {
+            if (stopSpeakTimer) {
+                clearTimeout(stopSpeakTimer);
+                stopSpeakTimer = null;
+            }
             if (isHoldingSpeak) return;
             isHoldingSpeak = true;
             speakStartSec = getPlayerTime();
@@ -3722,15 +3726,21 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
 
             const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
             if (!SpeechRec) {
-                setStatusMessage(`Recording audio window from ${speakStartSec.toFixed(1)}s (±2.0s pad). Release button to save.`);
+                setStatusMessage("Microphone speech recognition is not supported in this browser.");
                 return;
             }
 
             try {
+                if (speechRecognizer) {
+                    try { speechRecognizer.abort(); } catch (_) {}
+                    speechRecognizer = null;
+                }
+
                 const rec = new SpeechRec();
                 speechRecognizer = rec;
                 rec.continuous = true;
                 rec.interimResults = true;
+                rec.maxAlternatives = 1;
                 rec.lang = navigator.language || "en-US";
 
                 rec.onresult = function (event) {
@@ -3749,23 +3759,32 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
                     }
                     interimSpokenText = interim.trim();
                     speakEndSec = Math.max(speakStartSec, getPlayerTime());
-                    setStatusMessage(`Listening: "${(finalSpokenText + " " + interimSpokenText).trim()}"`);
+
+                    const liveText = `${finalSpokenText} ${interimSpokenText}`.trim();
+                    if (liveText) {
+                        setStatusMessage(`Listening: "${liveText}"`);
+                    }
                 };
 
                 rec.onerror = function (event) {
-                    if (event && event.error !== "no-speech") {
-                        setStatusMessage(`Speech recognition notice: ${event.error}`);
+                    const errCode = event && event.error ? event.error : "unknown";
+                    if (errCode === "not-allowed" || errCode === "service-not-allowed") {
+                        setStatusMessage("Microphone permission denied. Enable microphone access for this site.");
+                    } else if (errCode === "audio-capture") {
+                        setStatusMessage("No active local microphone found.");
+                    } else if (errCode !== "no-speech" && errCode !== "aborted") {
+                        setStatusMessage(`Microphone error: ${errCode}`);
                     }
                 };
 
                 rec.start();
-                setStatusMessage(`Listening from ${speakStartSec.toFixed(1)}s (±2.0s padding on start and end)...`);
+                setStatusMessage(`Listening on local microphone from ${speakStartSec.toFixed(1)}s (±2.0s pad)...`);
             } catch (err) {
                 setStatusMessage(`Could not start microphone: ${err && err.message ? err.message : String(err)}`);
             }
         }
 
-        async function stopHoldSpeak() {
+        function stopHoldSpeak() {
             if (!isHoldingSpeak) return;
             isHoldingSpeak = false;
 
@@ -3775,70 +3794,76 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
                 btn.textContent = "Hold to Speak Annotation";
             }
 
-            if (speechRecognizer) {
-                try {
-                    speechRecognizer.stop();
-                } catch (_) {}
-                speechRecognizer = null;
-            }
+            const capturedStart = speakStartSec;
+            const capturedEnd = Math.max(capturedStart, getPlayerTime());
+            const recToStop = speechRecognizer;
+            speechRecognizer = null;
 
-            speakEndSec = Math.max(speakStartSec, getPlayerTime());
-            const video = document.getElementById("pg-video-player");
-            const duration = (video && Number.isFinite(video.duration) && video.duration > 0)
-                ? video.duration
-                : null;
-
-            const paddedStart = Math.max(0, speakStartSec - AUDIO_PAD_SEC).toFixed(1);
-            let paddedEndNum = Math.max(parseFloat(paddedStart), speakEndSec + AUDIO_PAD_SEC);
-            if (duration !== null) {
-                paddedEndNum = Math.min(duration, paddedEndNum);
-            }
-            const paddedEnd = paddedEndNum.toFixed(1);
-
-            let spokenText = `${finalSpokenText} ${interimSpokenText}`.trim();
-            if (!spokenText) {
-                const typed = prompt(`Enter annotation text for [${paddedStart}s - ${paddedEnd}s]:`, "");
-                spokenText = typed ? typed.trim() : "";
-            }
-
-            if (!spokenText) {
-                setStatusMessage("Annotation cancelled (no text captured).");
-                return;
-            }
-
-            const videoFilename = getVideoFilename();
-            const params = new URLSearchParams();
-            params.set("video_filename", videoFilename);
-            params.set("start_time", paddedStart);
-            params.set("end_time", paddedEnd);
-            params.set("text", spokenText);
-
-            try {
-                const res = await fetch("/save_transcript", {
-                    method: "POST",
-                    headers: { "Content-Type": "application/x-www-form-urlencoded" },
-                    body: params.toString(),
-                });
-                const data = await res.json();
-                if (res.ok && data && data.success) {
-                    if (Array.isArray(data.annotations)) {
-                        renderAnnotationsList(data.annotations);
-                    } else {
-                        currentAnnotations.push({
-                            start_time: data.start_time || paddedStart,
-                            end_time: data.end_time || paddedEnd,
-                            text: data.text || spokenText,
-                        });
-                        currentAnnotations.sort((a, b) => parseFloat(a.start_time) - parseFloat(b.start_time));
-                        renderAnnotationsList(currentAnnotations);
-                    }
-                    setStatusMessage(`Saved [${paddedStart}s - ${paddedEnd}s] (±2.0s pad): ${spokenText}`);
-                } else {
-                    setStatusMessage((data && data.error) || "Failed to save annotation.");
+            stopSpeakTimer = setTimeout(async () => {
+                stopSpeakTimer = null;
+                if (recToStop) {
+                    try {
+                        recToStop.stop();
+                    } catch (_) {}
                 }
-            } catch (err) {
-                setStatusMessage(`Error saving annotation: ${err && err.message ? err.message : String(err)}`);
-            }
+
+                await new Promise((r) => setTimeout(r, 150));
+
+                const spokenText = `${finalSpokenText} ${interimSpokenText}`.trim();
+                finalSpokenText = "";
+                interimSpokenText = "";
+
+                if (!spokenText) {
+                    setStatusMessage("No microphone speech captured.");
+                    return;
+                }
+
+                const video = document.getElementById("pg-video-player");
+                const duration = (video && Number.isFinite(video.duration) && video.duration > 0)
+                    ? video.duration
+                    : null;
+
+                const paddedStart = Math.max(0, capturedStart - AUDIO_PAD_SEC).toFixed(1);
+                let paddedEndNum = Math.max(parseFloat(paddedStart), capturedEnd + AUDIO_PAD_SEC);
+                if (duration !== null) {
+                    paddedEndNum = Math.min(duration, paddedEndNum);
+                }
+                const paddedEnd = paddedEndNum.toFixed(1);
+
+                const videoFilename = getVideoFilename();
+                const params = new URLSearchParams();
+                params.set("video_filename", videoFilename);
+                params.set("start_time", paddedStart);
+                params.set("end_time", paddedEnd);
+                params.set("text", spokenText);
+
+                try {
+                    const res = await fetch("/save_transcript", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+                        body: params.toString(),
+                    });
+                    const data = await res.json();
+                    if (res.ok && data && data.success) {
+                        if (Array.isArray(data.annotations)) {
+                            renderAnnotationsList(data.annotations);
+                        } else {
+                            currentAnnotations.push({
+                                start_time: data.start_time || paddedStart,
+                                end_time: data.end_time || paddedEnd,
+                                text: data.text || spokenText,
+                            });
+                            currentAnnotations.sort((a, b) => parseFloat(a.start_time) - parseFloat(b.start_time));
+                            renderAnnotationsList(currentAnnotations);
+                        }
+                        setStatusMessage(`Saved [${paddedStart}s - ${paddedEnd}s] (±2.0s pad): ${spokenText}`);
+                    } else {
+                        setStatusMessage((data && data.error) || "Failed to save annotation.");
+                    }
+                } catch (err) {
+                    setStatusMessage(`Error saving annotation: ${err && err.message ? err.message : String(err)}`);
+                }
+            }, 350);
         }
 
         async function clearAllPostGameAnnotations() {
@@ -3948,7 +3973,6 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
 </body>
 </html>
 """
-
 
 SOCCER_INTERFACE_HTML = """<!DOCTYPE html> 
 <html lang="en"> 
