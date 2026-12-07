@@ -35,6 +35,15 @@ from google.oauth2.credentials import Credentials
 from google.auth.transport.requests import Request
 from googleapiclient.discovery import build
 
+from flask import send_from_directory
+from werkzeug.utils import secure_filename
+
+ALLOWED_VIDEO_EXTENSIONS = {
+    "mp4", "m4v", "mov", "webm", "avi", "mkv",
+    "wmv", "flv", "3gp", "3g2", "mpeg", "mpg",
+    "m2v", "ts", "mts", "m2ts", "ogv", "ogg", "f4v", "asf", "vob",
+}
+
 app = Flask(__name__)
 app.secret_key = os.environ.get("FLASK_SECRET_KEY", "soccer-grade-secret-automation-key")
 
@@ -523,7 +532,120 @@ def get_all_sessions_grouped_by_mode(user_id: str) -> dict:
 
     return grouped
 
+POSTGAME_UPLOAD_DIR = os.path.join(app.instance_path, "postgame_uploads")
+POSTGAME_DATA_DIR = os.path.join(app.instance_path, "postgame_annotations")
+os.makedirs(POSTGAME_UPLOAD_DIR, exist_ok=True)
+os.makedirs(POSTGAME_DATA_DIR, exist_ok=True)
 
+
+def _postgame_transcript_path(video_filename: str) -> str:
+    safe_name = secure_filename(video_filename)
+    return os.path.join(POSTGAME_DATA_DIR, f"{safe_name}_transcript.json")
+
+
+def _load_postgame_annotations(video_filename: str) -> list:
+    if not video_filename:
+        return []
+    t_path = _postgame_transcript_path(video_filename)
+    if not os.path.exists(t_path):
+        return []
+    try:
+        with open(t_path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+            return data if isinstance(data, list) else []
+    except Exception:
+        return []
+
+
+def _save_postgame_annotations(video_filename: str, annotations: list) -> list:
+    cleaned = []
+    for item in annotations or []:
+        if not isinstance(item, dict):
+            continue
+        text_val = str(item.get("text", "")).strip()
+        if not text_val:
+            continue
+        try:
+            start_val = float(item.get("start_time", 0.0))
+        except (TypeError, ValueError):
+            start_val = 0.0
+        try:
+            end_val = float(item.get("end_time", start_val))
+        except (TypeError, ValueError):
+            end_val = start_val
+        cleaned.append({
+            "start_time": f"{start_val:.1f}",
+            "end_time": f"{end_val:.1f}",
+            "text": text_val,
+        })
+    cleaned.sort(key=lambda row: float(row["start_time"]))
+
+    t_path = _postgame_transcript_path(video_filename)
+    with open(t_path, "w", encoding="utf-8") as f:
+        json.dump(cleaned, f, indent=2)
+    return cleaned
+
+
+def _list_postgame_video_sessions() -> list:
+    sessions = []
+    if not os.path.exists(POSTGAME_UPLOAD_DIR):
+        return sessions
+
+    for fname in sorted(os.listdir(POSTGAME_UPLOAD_DIR)):
+        full_path = os.path.join(POSTGAME_UPLOAD_DIR, fname)
+        if not os.path.isfile(full_path) or "." not in fname:
+            continue
+        ext = fname.rsplit(".", 1)[1].lower()
+        if ext in ALLOWED_EXTENSIONS:
+            annotations = _load_postgame_annotations(fname)
+            sessions.append({
+                "filename": fname,
+                "notations_count": len(annotations),
+            })
+
+    return sessions
+
+
+def _persist_postgame_session_to_db(user_id: str, session_name: str, video_filename: str, annotations: list) -> int:
+    """Saves a Post-Game video session directly to the database using the TryOut Mode session pattern."""
+    notation_count = len(annotations)
+    payload_bundle = {
+        "mode": "Post-Game Mode",
+        "session_name": session_name,
+        "video_filename": video_filename,
+        "notations_count": notation_count,
+        "annotations": annotations,
+        "cached_raw": annotations,
+        "cached_processed": [
+            {
+                "video_filename": video_filename,
+                "start_time": row["start_time"],
+                "end_time": row["end_time"],
+                "notation": row["text"],
+                "notation_index": idx + 1,
+                "total_notations_in_video": notation_count,
+            }
+            for idx, row in enumerate(annotations)
+        ],
+        "saved_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+    }
+
+    with _get_db_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                f"""
+                INSERT INTO {SESSIONS_TABLE} (user_id, session_name, mode, data_json, updated_at)
+                VALUES (%s, %s, %s, %s::jsonb, NOW())
+                ON CONFLICT (user_id, session_name)
+                DO UPDATE SET
+                    mode = EXCLUDED.mode,
+                    data_json = EXCLUDED.data_json,
+                    updated_at = NOW()
+                """,
+                (str(user_id), session_name, "Post-Game Mode", json.dumps(payload_bundle)),
+            )
+        conn.commit()
+    return notation_count
 
 @app.route("/")
 def index():
@@ -1016,16 +1138,119 @@ def practice_mode():
 def postgame_mode():
     if "user_id" not in session:
         return redirect(url_for("login"))
-
     session["active_mode"] = "Post Game Mode"
     session["active_mode_slug"] = "postgame"
+    selected_video = secure_filename((request.args.get("video") or "").strip())
+    annotations = _load_postgame_annotations(selected_video) if selected_video else []
+    postgame_sessions = _list_postgame_video_sessions()
     return render_template_string(
         POSTGAME_MODE_HTML,
         shared_nav=SHARED_NAV,
         active_mode="Post Game Mode",
+        video_filename=selected_video,
+        annotations=annotations,
+        postgame_sessions=postgame_sessions,
     )
 
+ALLOW_ANY_VIDEO_EXTENSION = True
 
+
+@app.route("/postgame-mode/upload-video", methods=["POST"])
+def postgame_upload_video():
+    file = request.files.get("file")
+    if not file or not file.filename:
+        return redirect("/postgame-mode")
+
+    ext = (
+        file.filename.rsplit(".", 1)[1].lower().strip()
+        if "." in file.filename
+        else ""
+    )
+    if not ALLOW_ANY_VIDEO_EXTENSION and ext not in ALLOWED_VIDEO_EXTENSIONS:
+        return redirect("/postgame-mode")
+
+    safe_name = secure_filename(file.filename)
+    if not safe_name:
+        safe_name = f"uploaded_video.{ext}" if ext else "uploaded_video.mp4"
+
+    save_path = os.path.join(POSTGAME_UPLOAD_DIR, safe_name)
+    file.save(save_path)
+    return redirect(f"/postgame-mode?video={safe_name}")
+
+@app.route("/postgame-mode/media/<path:filename>")
+def postgame_media(filename):
+    safe_name = secure_filename(filename)
+    return send_from_directory(POSTGAME_UPLOAD_DIR, safe_name)
+
+
+@app.route("/postgame-mode/save-transcript", methods=["POST"])
+def postgame_save_transcript():
+    video_filename = secure_filename((request.form.get("video_filename") or "").strip())
+    start_time = (request.form.get("start_time") or "0.0").strip()
+    end_time = (request.form.get("end_time") or start_time).strip()
+    transcript_text = (request.form.get("text") or "").strip()
+
+    if not transcript_text:
+        return jsonify({"success": False, "error": "Empty notation text"}), 400
+    if not video_filename:
+        return jsonify({"success": False, "error": "No active video selected"}), 400
+
+    annotations = _load_postgame_annotations(video_filename)
+    annotations.append({
+        "start_time": start_time,
+        "end_time": end_time,
+        "text": transcript_text,
+    })
+    updated = _save_postgame_annotations(video_filename, annotations)
+    return jsonify({
+        "success": True,
+        "start_time": start_time,
+        "end_time": end_time,
+        "text": transcript_text,
+        "notations_count": len(updated),
+        "annotations": updated,
+    })
+
+
+@app.route("/postgame-mode/clear-annotations", methods=["POST"])
+def postgame_clear_annotations():
+    video_filename = secure_filename((request.form.get("video_filename") or "").strip())
+    if not video_filename:
+        return jsonify({"success": False, "error": "No active video selected"}), 400
+
+    t_path = _postgame_transcript_path(video_filename)
+    if os.path.exists(t_path):
+        os.remove(t_path)
+    return jsonify({"success": True, "notations_count": 0})
+
+
+@app.route("/postgame-mode/save-session-db", methods=["POST"])
+def postgame_save_session_db():
+    user_id = _current_user_id()
+    if not user_id:
+        return jsonify({"success": False, "error": "Authentication required to save session."}), 401
+
+    body = request.get_json(silent=True) or {}
+    video_filename = secure_filename((body.get("video_filename") or request.form.get("video_filename") or "").strip())
+    session_name = (body.get("session_name") or request.form.get("session_name") or "").strip()
+
+    if not video_filename:
+        return jsonify({"success": False, "error": "Select or upload a video before saving a Post-Game session."}), 400
+
+    if not session_name:
+        stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M")
+        session_name = f"PostGame_{video_filename}_{stamp}"
+
+    annotations = _load_postgame_annotations(video_filename)
+    notation_count = _persist_postgame_session_to_db(user_id, session_name, video_filename, annotations)
+
+    return jsonify({
+        "success": True,
+        "session_name": session_name,
+        "video_filename": video_filename,
+        "notations_count": notation_count,
+        "message": f"Saved '{session_name}' ({notation_count} notation{'s' if notation_count != 1 else ''}) to database.",
+    })
 
 @app.route("/soccer-grade")
 def soccer_grade():
@@ -2940,7 +3165,6 @@ PRACTICE_MODE_HTML = """<!DOCTYPE html>
 </html>"""
 
 
-
 POSTGAME_MODE_HTML = """<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -2950,36 +3174,558 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
     <style>
         :root {
-            --dark-bg: #0b1120;
-            --card-bg: #111827;
-            --text-main: #f8fafc;
-            --text-muted: #94a3b8;
-            --primary-color: #2563eb;
+            --eb-navy: #0b1120;
+            --eb-surface: #111827;
+            --eb-surface-alt: #172033;
+            --eb-border: rgba(148, 163, 184, 0.22);
+            --eb-blue: #2563eb;
+            --eb-blue-hover: #1d4ed8;
+            --eb-cyan: #38bdf8;
+            --eb-emerald: #10b981;
+            --eb-red: #ef4444;
+            --eb-text: #f8fafc;
+            --eb-muted: #94a3b8;
         }
-        * { box-sizing: border-box; }
+
+        * {
+            box-sizing: border-box;
+        }
+
         body {
             margin: 0;
-            font-family: 'Inter', sans-serif;
-            background: var(--dark-bg);
-            color: var(--text-main);
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+            background: var(--eb-navy);
+            color: var(--eb-text);
             min-height: 100vh;
             padding: 16px;
         }
-        .placeholder-box {
-            max-width: 1100px;
-            margin: 24px auto;
-            min-height: 55vh;
-            background: var(--card-bg);
-            border: 1px dashed rgba(148, 163, 184, 0.3);
+
+        .pg-container {
+            max-width: 1200px;
+            margin: 20px auto 40px auto;
+        }
+
+        .pg-header-card {
+            background: linear-gradient(135deg, #111827 0%, #162238 100%);
+            border: 1px solid var(--eb-border);
             border-radius: 14px;
-            padding: 32px;
+            padding: 20px 24px;
+            margin-bottom: 18px;
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: space-between;
+            gap: 16px;
+        }
+
+        .pg-badge {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            background: rgba(37, 99, 235, 0.18);
+            border: 1px solid rgba(56, 189, 248, 0.4);
+            color: var(--eb-cyan);
+            padding: 4px 10px;
+            border-radius: 999px;
+            font-size: 11px;
+            font-weight: 700;
+            letter-spacing: 0.04em;
+            text-transform: uppercase;
+        }
+
+        .pg-title {
+            margin: 8px 0 4px 0;
+            font-size: 22px;
+            font-weight: 700;
+            color: var(--eb-text);
+        }
+
+        .pg-meta {
+            font-size: 13px;
+            color: var(--eb-muted);
+        }
+
+        .pg-meta strong {
+            color: var(--eb-text);
+        }
+
+        .pg-save-bar {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 10px;
+        }
+
+        .pg-input {
+            background: var(--eb-navy);
+            color: var(--eb-text);
+            border: 1px solid rgba(148, 163, 184, 0.35);
+            border-radius: 8px;
+            padding: 9px 12px;
+            font-size: 13px;
+            min-width: 220px;
+        }
+
+        .pg-input:focus {
+            outline: none;
+            border-color: var(--eb-cyan);
+        }
+
+        .pg-btn {
+            border: none;
+            border-radius: 8px;
+            padding: 9px 14px;
+            font-size: 13px;
+            font-weight: 600;
+            cursor: pointer;
+            text-decoration: none;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 6px;
+            transition: background-color 0.15s ease, opacity 0.15s ease;
+        }
+
+        .pg-btn:disabled {
+            opacity: 0.55;
+            cursor: not-allowed;
+        }
+
+        .pg-btn-primary {
+            background: var(--eb-blue);
+            color: #ffffff;
+        }
+
+        .pg-btn-primary:hover:not(:disabled) {
+            background: var(--eb-blue-hover);
+        }
+
+        .pg-btn-save {
+            background: var(--eb-emerald);
+            color: #06281e;
+            font-weight: 700;
+        }
+
+        .pg-btn-save:hover:not(:disabled) {
+            opacity: 0.92;
+        }
+
+        .pg-btn-secondary {
+            background: rgba(148, 163, 184, 0.14);
+            color: var(--eb-text);
+            border: 1px solid rgba(148, 163, 184, 0.25);
+        }
+
+        .pg-btn-danger {
+            background: rgba(239, 68, 68, 0.16);
+            color: #fca5a5;
+            border: 1px solid rgba(239, 68, 68, 0.4);
+        }
+
+        .pg-card {
+            background: var(--eb-surface);
+            border: 1px solid var(--eb-border);
+            border-radius: 14px;
+            padding: 22px;
+            margin-bottom: 18px;
+        }
+
+        .pg-grid {
+            display: grid;
+            grid-template-columns: 1fr;
+            gap: 18px;
+        }
+
+        @media (min-width: 900px) {
+            .pg-grid {
+                grid-template-columns: 1.15fr 0.85fr;
+            }
+        }
+
+        .pg-table-wrap {
+            overflow-x: auto;
+            margin-top: 14px;
+        }
+
+        table.pg-table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 13px;
+        }
+
+        table.pg-table th {
+            text-align: left;
+            padding: 10px 12px;
+            color: var(--eb-muted);
+            border-bottom: 1px solid var(--eb-border);
+            font-weight: 600;
+        }
+
+        table.pg-table td {
+            padding: 12px;
+            border-bottom: 1px solid rgba(148, 163, 184, 0.12);
+            vertical-align: middle;
+        }
+
+        .pg-form-row {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 10px;
+            margin-top: 12px;
+        }
+
+        .pg-label {
+            display: block;
+            font-size: 12px;
+            font-weight: 600;
+            color: var(--eb-muted);
+            margin-bottom: 5px;
+        }
+
+        .pg-textarea {
+            width: 100%;
+            background: var(--eb-navy);
+            color: var(--eb-text);
+            border: 1px solid rgba(148, 163, 184, 0.35);
+            border-radius: 8px;
+            padding: 10px 12px;
+            font-family: inherit;
+            font-size: 13px;
+            resize: vertical;
+        }
+
+        .pg-textarea:focus {
+            outline: none;
+            border-color: var(--eb-cyan);
+        }
+
+        .pg-notation-item {
+            background: var(--eb-surface-alt);
+            border: 1px solid rgba(148, 163, 184, 0.16);
+            border-left: 3px solid var(--eb-cyan);
+            border-radius: 8px;
+            padding: 10px 12px;
+            margin-bottom: 10px;
+            font-size: 13px;
+            line-height: 1.45;
+        }
+
+        .pg-time-link {
+            color: var(--eb-cyan);
+            font-weight: 700;
+            cursor: pointer;
+            margin-right: 8px;
+            text-decoration: none;
+        }
+
+        .pg-time-link:hover {
+            text-decoration: underline;
+        }
+
+        #pg-status-banner {
+            display: none;
+            padding: 11px 14px;
+            border-radius: 10px;
+            margin-bottom: 16px;
+            font-size: 13px;
+            font-weight: 600;
         }
     </style>
 </head>
 <body>
     {{ shared_nav | safe }}
 """ + SESSION_TOP_BAR_HTML + """
-    <div class="placeholder-box"></div>
+    <div class="pg-container" id="postgame-workspace" data-video-filename="{{ video_filename or '' }}">
+        <div class="pg-header-card">
+            <div>
+                <span class="pg-badge">Post Game Mode • Video Annotator</span>
+                <h1 class="pg-title">Match Film & Tactical Notation Studio</h1>
+                <div class="pg-meta">
+                    Active Video: <strong id="pg-active-video">{{ video_filename or "None selected" }}</strong>
+                     | 
+                    Notations in Video Session: <strong id="pg-notations-count">{{ annotations|length if annotations else 0 }}</strong>
+                </div>
+            </div>
+            <div class="pg-save-bar">
+                <input
+                    type="text"
+                    id="pg-session-name"
+                    class="pg-input"
+                    placeholder="Post-Game session name (optional)..."
+                />
+                <button type="button" class="pg-btn pg-btn-save" id="pg-save-session-btn" onclick="savePostGameSessionToDb()">
+                    Save Session
+                </button>
+            </div>
+        </div>
+
+        <div id="pg-status-banner"></div>
+
+        {% if not video_filename %}
+        <div class="pg-card">
+            <h2 style="margin: 0 0 8px 0; font-size: 18px;">Saved Video Sessions</h2>
+            <p class="pg-meta" style="margin: 0 0 16px 0;">
+                Upload match footage or select an existing video below to log timestamped notations and save the session to the database.
+            </p>
+
+            <form action="/postgame-mode/upload-video" method="post" enctype="multipart/form-data" style="display: flex; flex-wrap: wrap; gap: 10px; align-items: center;">
+                <input type="file" name="file" accept=".mp4,.webm,.ogg,.mov" required style="color: var(--eb-muted); font-size: 13px;" />
+                <button type="submit" class="pg-btn pg-btn-primary">Upload Video</button>
+            </form>
+
+            <div class="pg-table-wrap">
+                <table class="pg-table">
+                    <thead>
+                        <tr>
+                            <th>Video File</th>
+                            <th>Notations per Video Session</th>
+                            <th>Action</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for item in postgame_sessions or [] %}
+                        <tr>
+                            <td><strong>{{ item.filename }}</strong></td>
+                            <td>{{ item.notations_count }} notation{{ 's' if item.notations_count != 1 else '' }}</td>
+                            <td>
+                                <a href="/postgame-mode?video={{ item.filename }}" class="pg-btn pg-btn-primary">Annotate Video</a>
+                            </td>
+                        </tr>
+                        {% else %}
+                        <tr>
+                            <td colspan="3" style="color: var(--eb-muted); font-style: italic;">No Post-Game videos uploaded yet.</td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+        {% else %}
+        <div class="pg-grid">
+            <div class="pg-card">
+                <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 12px;">
+                    <h2 style="margin: 0; font-size: 17px;">{{ video_filename }}</h2>
+                    <a href="/postgame-mode" class="pg-btn pg-btn-secondary">All Videos</a>
+                </div>
+
+                <video
+                    id="pg-video-player"
+                    controls
+                    style="width: 100%; border-radius: 10px; background: #020617; max-height: 440px;"
+                    src="/postgame-mode/media/{{ video_filename }}"
+                ></video>
+
+                <div style="display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px;">
+                    <button type="button" class="pg-btn pg-btn-primary" onclick="setPgStartTime()">Set Start Time</button>
+                    <button type="button" class="pg-btn pg-btn-primary" onclick="setPgEndTime()">Set End Time</button>
+                    <button type="button" class="pg-btn pg-btn-danger" onclick="clearPgAnnotations()">Clear Notations</button>
+                </div>
+
+                <div class="pg-form-row">
+                    <div>
+                        <label class="pg-label" for="pg-start-time">Start Time (sec)</label>
+                        <input type="number" step="0.1" id="pg-start-time" class="pg-input" style="min-width: 0; width: 100%;" value="0.0" />
+                    </div>
+                    <div>
+                        <label class="pg-label" for="pg-end-time">End Time (sec)</label>
+                        <input type="number" step="0.1" id="pg-end-time" class="pg-input" style="min-width: 0; width: 100%;" value="0.0" />
+                    </div>
+                </div>
+
+                <div style="margin-top: 12px;">
+                    <label class="pg-label" for="pg-notation-text">Notation</label>
+                    <textarea id="pg-notation-text" rows="3" class="pg-textarea" placeholder="Enter post-game tactical note, play breakdown, or player observation..."></textarea>
+                </div>
+
+                <button type="button" class="pg-btn pg-btn-primary" style="width: 100%; margin-top: 12px;" onclick="savePgNotation()">
+                    Save Notation
+                </button>
+            </div>
+
+            <div class="pg-card">
+                <h2 style="margin: 0 0 12px 0; font-size: 17px;">
+                    Video Notations (<span id="pg-list-count">{{ annotations|length if annotations else 0 }}</span>)
+                </h2>
+                <div id="pg-annotations-list">
+                    {% for note in annotations or [] %}
+                    <div class="pg-notation-item">
+                        <a class="pg-time-link" onclick="seekPgVideo({{ note.start_time }})">[{{ note.start_time }}s - {{ note.end_time }}s]</a>
+                        <span>{{ note.text }}</span>
+                    </div>
+                    {% else %}
+                    <p style="color: var(--eb-muted); font-style: italic;">No notations saved for this video yet.</p>
+                    {% endfor %}
+                </div>
+            </div>
+        </div>
+        {% endif %}
+    </div>
+
+    <script>
+        function getPgVideoFilename() {
+            const root = document.getElementById("postgame-workspace");
+            return root ? (root.dataset.videoFilename || "").trim() : "";
+        }
+
+        function updatePgNotationCount(count) {
+            const n = Number(count) || 0;
+            const headerCount = document.getElementById("pg-notations-count");
+            const listCount = document.getElementById("pg-list-count");
+            if (headerCount) headerCount.textContent = String(n);
+            if (listCount) listCount.textContent = String(n);
+        }
+
+        function setPgBanner(message, isOk = true) {
+            const banner = document.getElementById("pg-status-banner");
+            if (!banner) return;
+            banner.style.display = "block";
+            banner.style.background = isOk ? "rgba(16, 185, 129, 0.16)" : "rgba(239, 68, 68, 0.16)";
+            banner.style.color = isOk ? "#6ee7b7" : "#fca5a5";
+            banner.style.border = isOk ? "1px solid rgba(16, 185, 129, 0.4)" : "1px solid rgba(239, 68, 68, 0.4)";
+            banner.textContent = message;
+        }
+
+        function renderPgAnnotations(annotations) {
+            const container = document.getElementById("pg-annotations-list");
+            if (!container) return;
+            container.replaceChildren();
+
+            const list = Array.isArray(annotations) ? annotations : [];
+            updatePgNotationCount(list.length);
+
+            if (list.length === 0) {
+                const empty = document.createElement("p");
+                empty.style.color = "#94a3b8";
+                empty.style.fontStyle = "italic";
+                empty.textContent = "No notations saved for this video yet.";
+                container.appendChild(empty);
+                return;
+            }
+
+            list.forEach((note) => {
+                const item = document.createElement("div");
+                item.className = "pg-notation-item";
+
+                const link = document.createElement("a");
+                link.className = "pg-time-link";
+                link.textContent = `[${note.start_time}s - ${note.end_time}s]`;
+                link.addEventListener("click", () => seekPgVideo(parseFloat(note.start_time || "0")));
+
+                const body = document.createElement("span");
+                body.textContent = String(note.text || "");
+
+                item.appendChild(link);
+                item.appendChild(body);
+                container.appendChild(item);
+            });
+        }
+
+        function seekPgVideo(seconds) {
+            const video = document.getElementById("pg-video-player");
+            if (!video) return;
+            video.currentTime = Number(seconds) || 0;
+            video.play().catch(() => {});
+        }
+
+        function setPgStartTime() {
+            const video = document.getElementById("pg-video-player");
+            const input = document.getElementById("pg-start-time");
+            if (video && input) input.value = video.currentTime.toFixed(1);
+        }
+
+        function setPgEndTime() {
+            const video = document.getElementById("pg-video-player");
+            const input = document.getElementById("pg-end-time");
+            if (video && input) input.value = video.currentTime.toFixed(1);
+        }
+
+        async function savePgNotation() {
+            const videoFilename = getPgVideoFilename();
+            const startInput = document.getElementById("pg-start-time");
+            const endInput = document.getElementById("pg-end-time");
+            const textInput = document.getElementById("pg-notation-text");
+
+            const params = new URLSearchParams();
+            params.set("video_filename", videoFilename);
+            params.set("start_time", startInput ? startInput.value : "0.0");
+            params.set("end_time", endInput ? endInput.value : "0.0");
+            params.set("text", textInput ? textInput.value.trim() : "");
+
+            const res = await fetch("/postgame-mode/save-transcript", {
+                method: "POST",
+                headers: { "Content-Type": "application/x-www-form-urlencoded" },
+                body: params.toString(),
+            });
+            const data = await res.json();
+            if (res.ok && data && data.success) {
+                if (textInput) textInput.value = "";
+                renderPgAnnotations(data.annotations || []);
+                setPgBanner(`Saved notation (${data.notations_count} in this video session).`, true);
+            } else {
+                setPgBanner((data && data.error) || "Could not save notation.", false);
+            }
+        }
+
+        async function clearPgAnnotations() {
+            const videoFilename = getPgVideoFilename();
+            const params = new URLSearchParams();
+            params.set("video_filename", videoFilename);
+
+            const res = await fetch("/postgame-mode/clear-annotations", {
+                method: "POST",
+                headers: { "Content-Type": "application/x-www-form-urlencoded" },
+                body: params.toString(),
+            });
+            const data = await res.json();
+            if (res.ok && data && data.success) {
+                renderPgAnnotations([]);
+                setPgBanner("Cleared all notations for this video session.", true);
+            } else {
+                setPgBanner((data && data.error) || "Could not clear notations.", false);
+            }
+        }
+
+        async function savePostGameSessionToDb() {
+            const videoFilename = getPgVideoFilename();
+            const nameInput = document.getElementById("pg-session-name");
+            const btn = document.getElementById("pg-save-session-btn");
+            if (btn) btn.disabled = true;
+
+            try {
+                const res = await fetch("/postgame-mode/save-session-db", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    credentials: "same-origin",
+                    body: JSON.stringify({
+                        video_filename: videoFilename,
+                        session_name: nameInput ? nameInput.value.trim() : "",
+                    }),
+                });
+                const data = await res.json();
+                if (res.ok && data && data.success) {
+                    updatePgNotationCount(data.notations_count);
+                    setPgBanner(data.message || "Post-Game session saved to database.", true);
+                } else {
+                    setPgBanner((data && data.error) || "Failed to save Post-Game session.", false);
+                }
+            } catch (err) {
+                setPgBanner(`Error saving session: ${err && err.message ? err.message : String(err)}`, false);
+            } finally {
+                if (btn) btn.disabled = false;
+            }
+        }
+
+        function clearFullSession() {
+            if (confirm("Are you sure you want to completely flush all loaded dataframes and generated files?")) {
+                fetch('/system/reset-session', { method: 'POST' })
+                    .then(res => res.json())
+                    .then(() => {
+                        alert("Cache context cleared successfully.");
+                        window.location.reload();
+                    });
+            }
+        }
+    </script>
 </body>
 </html>
 """
