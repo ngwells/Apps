@@ -783,6 +783,25 @@ def _list_postgame_video_sessions() -> list:
 
     return list(sessions_by_key.values())
 
+def _safe_float_time(value, default: float = 0.0) -> float:
+    if value is None:
+        return float(default)
+    if isinstance(value, (int, float)):
+        if math.isnan(value) or math.isinf(value):
+            return float(default)
+        return float(value)
+    cleaned = str(value).strip().rstrip("sS")
+    if not cleaned:
+        return float(default)
+    try:
+        parsed = float(cleaned)
+        if math.isnan(parsed) or math.isinf(parsed):
+            return float(default)
+        return parsed
+    except (ValueError, TypeError):
+        return float(default)
+
+
 def _normalize_postgame_video_filename(raw_video: str | None) -> str:
     cleaned = (raw_video or "").strip()
     if not cleaned or cleaned == "Load Same Local Video":
