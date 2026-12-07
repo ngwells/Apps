@@ -3322,6 +3322,10 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
             border: 1px solid rgba(239, 68, 68, 0.4);
         }
 
+        .pg-btn-danger:hover:not(:disabled) {
+            background: rgba(239, 68, 68, 0.28);
+        }
+
         .pg-card {
             background: var(--eb-surface);
             border: 1px solid var(--eb-border);
@@ -3430,6 +3434,51 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
             font-size: 13px;
             font-weight: 600;
         }
+
+        #pg-upload-progress-wrap {
+            display: none;
+            margin-top: 14px;
+            background: var(--eb-surface-alt);
+            border: 1px solid var(--eb-border);
+            border-radius: 10px;
+            padding: 12px 14px;
+        }
+
+        .pg-progress-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 10px;
+            font-size: 13px;
+            color: var(--eb-muted);
+            margin-bottom: 8px;
+        }
+
+        .pg-progress-track {
+            width: 100%;
+            height: 10px;
+            background: rgba(15, 23, 42, 0.95);
+            border: 1px solid rgba(148, 163, 184, 0.2);
+            border-radius: 999px;
+            overflow: hidden;
+        }
+
+        #pg-upload-progress-bar {
+            width: 0%;
+            height: 100%;
+            background: linear-gradient(90deg, var(--eb-blue), var(--eb-cyan));
+            transition: width 0.12s ease;
+        }
+
+        .pg-progress-footer {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 12px;
+            margin-top: 10px;
+            font-size: 12px;
+            color: var(--eb-muted);
+        }
     </style>
 </head>
 <body>
@@ -3468,10 +3517,26 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
                 Upload match footage or select an existing video below to log timestamped notations and save the session to the database.
             </p>
 
-            <form action="/postgame-mode/upload-video" method="post" enctype="multipart/form-data" style="display: flex; flex-wrap: wrap; gap: 10px; align-items: center;">
-                <input type="file" name="file" accept=".mp4,.webm,.ogg,.mov" required style="color: var(--eb-muted); font-size: 13px;" />
-                <button type="submit" class="pg-btn pg-btn-primary">Upload Video</button>
+            <form id="pg-upload-form" action="/postgame-mode/upload-video" method="post" enctype="multipart/form-data" style="display: flex; flex-wrap: wrap; gap: 10px; align-items: center;">
+                <input type="file" id="pg-video-file-input" name="file" accept="video/*,.mp4,.webm,.ogg,.mov,.m4v,.avi,.mkv,.wmv,.flv,.3gp,.mpeg,.mpg,.ogv" required style="color: var(--eb-muted); font-size: 13px;" />
+                <button type="submit" id="pg-upload-submit-btn" class="pg-btn pg-btn-primary">Upload Video</button>
             </form>
+
+            <div id="pg-upload-progress-wrap" aria-live="polite">
+                <div class="pg-progress-header">
+                    <span id="pg-upload-status-text">Preparing upload...</span>
+                    <strong id="pg-upload-percent-text" style="color: var(--eb-cyan);">0%</strong>
+                </div>
+                <div class="pg-progress-track">
+                    <div id="pg-upload-progress-bar"></div>
+                </div>
+                <div class="pg-progress-footer">
+                    <span id="pg-upload-bytes-text">0 MB / 0 MB</span>
+                    <button type="button" id="pg-cancel-upload-btn" class="pg-btn pg-btn-danger" style="padding: 6px 12px; font-size: 12px;">
+                        Cancel Upload
+                    </button>
+                </div>
+            </div>
 
             <div class="pg-table-wrap">
                 <table class="pg-table">
@@ -3584,6 +3649,113 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
             banner.style.border = isOk ? "1px solid rgba(16, 185, 129, 0.4)" : "1px solid rgba(239, 68, 68, 0.4)";
             banner.textContent = message;
         }
+
+        (function initPostGameVideoUploader() {
+            const form = document.getElementById("pg-upload-form");
+            if (!form) return;
+
+            const fileInput = document.getElementById("pg-video-file-input");
+            const submitBtn = document.getElementById("pg-upload-submit-btn");
+            const cancelBtn = document.getElementById("pg-cancel-upload-btn");
+            const progressWrap = document.getElementById("pg-upload-progress-wrap");
+            const statusText = document.getElementById("pg-upload-status-text");
+            const percentText = document.getElementById("pg-upload-percent-text");
+            const bytesText = document.getElementById("pg-upload-bytes-text");
+            const progressBar = document.getElementById("pg-upload-progress-bar");
+
+            let activeXhr = null;
+
+            function formatMegabytes(bytes) {
+                return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+            }
+
+            function resetUploadUi(isUploading) {
+                if (submitBtn) submitBtn.disabled = isUploading;
+                if (fileInput) fileInput.disabled = isUploading;
+                if (cancelBtn) cancelBtn.disabled = !isUploading;
+            }
+
+            if (cancelBtn) {
+                cancelBtn.addEventListener("click", function () {
+                    if (activeXhr) {
+                        activeXhr.abort();
+                    }
+                });
+            }
+
+            form.addEventListener("submit", function (e) {
+                e.preventDefault();
+                if (!fileInput || !fileInput.files || !fileInput.files.length) {
+                    setPgBanner("Please choose a video file first.", false);
+                    return;
+                }
+
+                const file = fileInput.files[0];
+                const formData = new FormData(form);
+                const xhr = new XMLHttpRequest();
+                activeXhr = xhr;
+
+                if (progressWrap) progressWrap.style.display = "block";
+                if (progressBar) progressBar.style.width = "0%";
+                if (percentText) percentText.textContent = "0%";
+                if (statusText) statusText.textContent = `Uploading ${file.name}...`;
+                if (bytesText) bytesText.textContent = `0.0 MB / ${formatMegabytes(file.size)}`;
+                resetUploadUi(true);
+
+                xhr.upload.onprogress = function (event) {
+                    if (!event.lengthComputable) {
+                        if (statusText) statusText.textContent = `Uploading ${file.name}...`;
+                        return;
+                    }
+                    const pct = Math.min(100, Math.round((event.loaded / event.total) * 100));
+                    if (progressBar) progressBar.style.width = `${pct}%`;
+                    if (percentText) percentText.textContent = `${pct}%`;
+                    if (bytesText) {
+                        bytesText.textContent = `${formatMegabytes(event.loaded)} / ${formatMegabytes(event.total)}`;
+                    }
+                    if (statusText) {
+                        statusText.textContent = pct < 100
+                            ? `Uploading ${file.name}...`
+                            : `Saving ${file.name} on server...`;
+                    }
+                };
+
+                xhr.onload = function () {
+                    activeXhr = null;
+                    if (xhr.status >= 200 && xhr.status < 400) {
+                        if (progressBar) progressBar.style.width = "100%";
+                        if (percentText) percentText.textContent = "100%";
+                        if (bytesText) bytesText.textContent = `${formatMegabytes(file.size)} / ${formatMegabytes(file.size)}`;
+                        if (statusText) statusText.textContent = "Upload complete. Opening video...";
+                        window.location.href = xhr.responseURL || "/postgame-mode";
+                    } else {
+                        resetUploadUi(false);
+                        if (statusText) statusText.textContent = `Upload failed (HTTP ${xhr.status}).`;
+                        setPgBanner(`Video upload failed (HTTP ${xhr.status}).`, false);
+                    }
+                };
+
+                xhr.onabort = function () {
+                    activeXhr = null;
+                    resetUploadUi(false);
+                    if (progressBar) progressBar.style.width = "0%";
+                    if (percentText) percentText.textContent = "0%";
+                    if (statusText) statusText.textContent = "Upload cancelled.";
+                    if (bytesText) bytesText.textContent = "0.0 MB / 0.0 MB";
+                    setPgBanner("Video upload cancelled.", false);
+                };
+
+                xhr.onerror = function () {
+                    activeXhr = null;
+                    resetUploadUi(false);
+                    if (statusText) statusText.textContent = "Network error during upload.";
+                    setPgBanner("Network error while uploading video.", false);
+                };
+
+                xhr.open("POST", form.getAttribute("action") || "/postgame-mode/upload-video", true);
+                xhr.send(formData);
+            });
+        })();
 
         function renderPgAnnotations(annotations) {
             const container = document.getElementById("pg-annotations-list");
@@ -3729,7 +3901,6 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
 </body>
 </html>
 """
-
 SOCCER_INTERFACE_HTML = """<!DOCTYPE html> 
 <html lang="en"> 
 <head> 
