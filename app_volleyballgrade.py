@@ -4605,19 +4605,25 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
         data-session-name="{{ session_name or '' }}"
     >
 
-        <h1 class="session-heading">Session: <span id="pg-session-video-name">{{ video_filename or "Load Same Local Video" }}</span></h1>
+        <h1 class="session-heading">Session: <span id="pg-session-video-name">{{ session_name or (video_filename if video_filename and video_filename != 'Load Same Local Video' else 'New Post Game Session') }}</span></h1>
 
-        <div id="pg-reattach-strip" class="reattach-strip">
-            <span>Select local video <strong id="pg-reattach-name">{{ video_filename or "Load Same Local Video" }}</strong> to play locally:</span>
-            <label class="btn btn-blue" style="cursor: pointer; margin: 0;">
+        <div id="pg-reattach-strip" class="pg-reattach-strip" style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 16px;margin:10px 0 14px;border-radius:10px;border:1px solid rgba(245,158,11,0.35);background:rgba(120,53,15,0.22);flex-wrap:wrap;">
+            <span id="pg-reattach-prompt" style="font-size:0.98rem;color:#fde68a;">
+                {% if video_filename and video_filename != 'Load Same Local Video' %}
+                    Select local video <strong id="pg-reattach-name">{{ video_filename }}</strong> to play locally:
+                {% else %}
+                    Select local video <strong id="pg-reattach-name">file</strong> to play locally:
+                {% endif %}
+            </span>
+            <label for="pg-local-video-input" class="btn btn-primary" style="cursor:pointer;background:#2563eb;color:#ffffff;padding:8px 16px;border-radius:8px;font-weight:600;border:none;">
                 Choose Video File
-                <input
-                    type="file"
-                    id="pg-local-video-input"
-                    accept="video/*,.mp4,.webm,.ogg,.mov,.m4v,.avi,.mkv"
-                    style="display: none;"
-                />
             </label>
+            <input
+                type="file"
+                id="pg-local-video-input"
+                accept="video/*,.mp4,.mov,.m4v,.webm,.avi,.mkv"
+                style="display:none;"
+            />
         </div>
 
         <div class="video-box">
@@ -4679,7 +4685,7 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
         </div>
     </div>
 
-    <script>
+<script>
         const PG_BLOB_STORE = window.__EB_PG_BLOB_STORE__ || (window.__EB_PG_BLOB_STORE__ = new Map());
         const AUDIO_PAD_SEC = 2.0;
 
@@ -4702,24 +4708,34 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
         let interimSpokenText = "";
         let stopSpeakTimer = null;
 
-        function resolvePostgameVideoFilename() {
-            if (window.postgameIsNewSession) {
-                const fileInput =
-                    document.getElementById("pg-local-video-input") ||
-                    document.getElementById("postgameVideoInput") ||
-                    document.querySelector('input[type="file"][accept*="video"]') ||
-                    document.querySelector('input[type="file"]');
-                const pickedFile = fileInput && fileInput.files ? fileInput.files[0] : undefined;
-                const pickedName = pickedFile && typeof pickedFile.name === "string"
-                    ? pickedFile.name.split(/[\\/]/).pop().trim()
-                    : "";
-                if (pickedName) {
-                    window.postgameVideoFilename = pickedName;
-                    try { sessionStorage.setItem("eb_pg_video_filename", pickedName); } catch (_) {}
-                }
-                return pickedName || (window.postgameVideoFilename || "");
-            }
+        function cleanSessionDisplayText(rawText) {
+            return String(rawText || "")
+                .replace(/^(?:Session:\s*)+/i, "")
+                .trim();
+        }
 
+        function setHeadingSessionLabel(text) {
+            const cleaned = cleanSessionDisplayText(text) || "New Post Game Session";
+            const headingName = document.getElementById("pg-session-video-name");
+            if (headingName) {
+                headingName.textContent = cleaned;
+            }
+            const headingEl = document.getElementById("postgameSessionName");
+            if (headingEl && headingEl !== headingName) {
+                headingEl.textContent = cleaned;
+            }
+        }
+
+        function updateReattachBannerText(filename) {
+            const clean = String(filename || "").trim();
+            const hasRealFile = Boolean(clean && clean !== "Load Same Local Video");
+            const reattachName = document.getElementById("pg-reattach-name");
+            if (reattachName) {
+                reattachName.textContent = hasRealFile ? clean : "file";
+            }
+        }
+
+        function resolvePostgameVideoFilename() {
             const fileInput =
                 document.getElementById("pg-local-video-input") ||
                 document.getElementById("postgameVideoInput") ||
@@ -4727,20 +4743,28 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
                 document.querySelector('input[type="file"]');
 
             const pickedFile = fileInput && fileInput.files ? fileInput.files[0] : undefined;
+            if (pickedFile && typeof pickedFile.name === "string" && pickedFile.name.trim()) {
+                const pickedName = pickedFile.name.split(/[\\/]/).pop().trim();
+                window.postgameVideoFilename = pickedName;
+                try { sessionStorage.setItem("eb_pg_video_filename", pickedName); } catch (_) {}
+                return pickedName;
+            }
+
+            if (window.postgameIsNewSession) {
+                return (window.postgameVideoFilename || "").trim();
+            }
+
             const root = document.getElementById("postgame-workspace");
             const datasetVideo = root ? (root.dataset.videoFilename || "").trim() : "";
             const storedVideo = (sessionStorage.getItem("eb_pg_video_filename") || "").trim();
             const headingEl = document.getElementById("pg-session-video-name") || document.getElementById("postgameSessionName");
-            const headingText = (headingEl ? headingEl.textContent : "")
-                .replace(/^Session:\s*/i, "")
-                .trim();
+            const headingText = cleanSessionDisplayText(headingEl ? headingEl.textContent : "");
 
             const rawName = (
-                pickedFile?.name ||
                 (datasetVideo && datasetVideo !== "Load Same Local Video" ? datasetVideo : "") ||
                 (window.postgameVideoFilename && window.postgameVideoFilename !== "Load Same Local Video" ? window.postgameVideoFilename : "") ||
                 (storedVideo && storedVideo !== "Load Same Local Video" ? storedVideo : "") ||
-                (headingText && headingText !== "Load Same Local Video" ? headingText : "") ||
+                (headingText && headingText !== "Load Same Local Video" && headingText !== "New Post Game Session" ? headingText : "") ||
                 ""
             ).split(/[\\/]/).pop().trim();
 
@@ -4766,7 +4790,7 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
         }
 
         function setVideoFilename(name) {
-            const trimmed = (name || "").trim();
+            const trimmed = String(name || "").trim();
             if (trimmed && trimmed !== "Load Same Local Video") {
                 window.postgameVideoFilename = trimmed;
             } else if (!trimmed) {
@@ -4775,10 +4799,8 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
             const cleanName = trimmed || "Load Same Local Video";
             const root = document.getElementById("postgame-workspace");
             if (root) root.dataset.videoFilename = cleanName;
-            const headingName = document.getElementById("pg-session-video-name");
-            if (headingName) headingName.textContent = cleanName;
-            const reattachName = document.getElementById("pg-reattach-name");
-            if (reattachName) reattachName.textContent = cleanName;
+            setHeadingSessionLabel(cleanName === "Load Same Local Video" ? "New Post Game Session" : cleanName);
+            updateReattachBannerText(cleanName);
         }
 
         function hydratePostgameSessionState(sessionData = {}) {
@@ -4795,6 +4817,7 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
                 window.postgameActiveSessionName = loadedName;
                 const root = document.getElementById("postgame-workspace");
                 if (root) root.dataset.sessionName = loadedName;
+                setHeadingSessionLabel(loadedName);
             }
 
             let loadedVideo = (sessionData.video_filename || "").toString().trim();
@@ -4853,17 +4876,16 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
                 activeBlobUrl = null;
             }
 
-            const safeName = typeof file.name === "string" && file.name.trim()
-                ? file.name.trim()
+            const rawFileName = typeof file.name === "string" && file.name.trim()
+                ? file.name.split(/[\\/]/).pop().trim()
                 : resolvePostgameVideoFilename();
 
             const url = URL.createObjectURL(file);
             activeBlobUrl = url;
-            if (safeName) {
-                const baseName = safeName.split(/[\\/]/).pop().trim();
-                PG_BLOB_STORE.set(baseName, file);
-                setVideoFilename(baseName);
-                try { sessionStorage.setItem("eb_pg_video_filename", baseName); } catch (_) {}
+            if (rawFileName) {
+                PG_BLOB_STORE.set(rawFileName, file);
+                setVideoFilename(rawFileName);
+                try { sessionStorage.setItem("eb_pg_video_filename", rawFileName); } catch (_) {}
             }
 
             video.src = url;
@@ -4875,7 +4897,7 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
             const reattachStrip = document.getElementById("pg-reattach-strip");
             if (reattachStrip) reattachStrip.style.display = "none";
 
-            setStatusMessage(`Loaded local video "${safeName || "local video"}" in browser (0 MB uploaded).`);
+            setStatusMessage(`Loaded local video "${rawFileName || "local video"}" in browser (0 MB uploaded).`);
         }
 
         function renderAnnotationsList(list) {
@@ -5151,12 +5173,8 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
                 root.dataset.newSession = "1";
             }
 
-            const headingEl =
-                document.getElementById("pg-session-video-name") ||
-                document.getElementById("postgameSessionName");
-            if (headingEl) {
-                headingEl.textContent = "Session: New Post Game Session";
-            }
+            setHeadingSessionLabel("New Post Game Session");
+            updateReattachBannerText("");
 
             const fileInput =
                 document.getElementById("pg-local-video-input") ||
@@ -5174,6 +5192,11 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
                 videoEl.pause();
                 videoEl.removeAttribute("src");
                 videoEl.load();
+            }
+
+            const reattachStrip = document.getElementById("pg-reattach-strip");
+            if (reattachStrip) {
+                reattachStrip.style.display = "flex";
             }
 
             renderAnnotationsList([]);
@@ -5330,6 +5353,8 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
             }
 
             const filename = getVideoFilename();
+            setHeadingSessionLabel(getSessionName() || (filename && filename !== "Load Same Local Video" ? filename : "New Post Game Session"));
+            updateReattachBannerText(filename);
 
             if (video) {
                 video.addEventListener("timeupdate", updateCurrentTimeDisplay);
@@ -5361,10 +5386,8 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
             const cached = filename && filename !== "Load Same Local Video" ? PG_BLOB_STORE.get(filename) : null;
             if (cached) {
                 attachLocalVideoFile(cached);
-            } else if (reattachStrip && !window.postgameIsNewSession) {
-                reattachStrip.style.display = "flex";
             } else if (reattachStrip) {
-                reattachStrip.style.display = "none";
+                reattachStrip.style.display = "flex";
             }
 
             renderAnnotationsList(currentAnnotations);
