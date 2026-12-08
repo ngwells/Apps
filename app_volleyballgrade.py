@@ -1368,21 +1368,23 @@ def _build_and_save_postgame_session(
     if not is_postgame:
         return {"ok": False, "error": "Not a Post Game session"}
 
+    is_new_session = bool(payload.get("is_new_session"))
     existing_row = None
     existing_bundle = {}
     existing_session_name = ""
 
-    target_session_id = (
-        payload.get("session_id")
-        or session.get("active_session_id")
-        or (
-            session.get("postgame_loaded_session", {}).get("id")
-            if isinstance(session.get("postgame_loaded_session"), dict)
-            else ""
+    raw_session_id = payload.get("session_id")
+    if raw_session_id is None and not is_new_session:
+        raw_session_id = (
+            session.get("active_session_id")
+            or (
+                session.get("postgame_loaded_session", {}).get("id")
+                if isinstance(session.get("postgame_loaded_session"), dict)
+                else ""
+            )
+            or ""
         )
-        or ""
-    )
-    target_session_id = str(target_session_id).strip()
+    target_session_id = str(raw_session_id or "").strip()
 
     if target_session_id:
         cur.execute(
@@ -1414,29 +1416,22 @@ def _build_and_save_postgame_session(
 
     raw_video = (
         payload.get("video_filename")
-        or (existing_bundle.get("video_filename") if isinstance(existing_bundle, dict) else "")
+        or (existing_bundle.get("video_filename") if existing_row and isinstance(existing_bundle, dict) else "")
         or (
             session.get("postgame_loaded_session", {}).get("video_filename")
-            if isinstance(session.get("postgame_loaded_session"), dict)
+            if existing_row and isinstance(session.get("postgame_loaded_session"), dict)
             else ""
         )
         or ""
     ).strip()
-    if not raw_video and existing_session_name.startswith("PostGame_"):
+    if not raw_video and existing_row and existing_session_name.startswith("PostGame_"):
         raw_video = existing_session_name[len("PostGame_"):].strip()
 
     clean_video = "" if raw_video in ("", "Load Same Local Video") else secure_filename(raw_video)
 
     existing_anns = []
-    if isinstance(existing_bundle, dict):
+    if existing_row and isinstance(existing_bundle, dict):
         existing_anns = _extract_postgame_annotations(existing_bundle, clean_video)
-    if not existing_anns and clean_video:
-        try:
-            disk_anns = _load_postgame_annotations(clean_video)
-            if isinstance(disk_anns, list):
-                existing_anns = [dict(item) for item in disk_anns if isinstance(item, dict)]
-        except Exception:
-            pass
 
     incoming_raw = payload.get("annotations")
     if isinstance(incoming_raw, str):
@@ -1446,7 +1441,11 @@ def _build_and_save_postgame_session(
             incoming_raw = []
     incoming_anns = incoming_raw if isinstance(incoming_raw, list) else []
 
-    merged_annotations = _merge_running_annotations(existing_anns, incoming_anns)
+    merged_annotations = (
+        _merge_running_annotations(existing_anns, incoming_anns)
+        if existing_row
+        else _merge_running_annotations([], incoming_anns)
+    )
 
     default_pg_name = (
         f"PostGame_{clean_video}"
@@ -1454,7 +1453,7 @@ def _build_and_save_postgame_session(
         else f"evalbricks_postgame_{datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%d_%H-%M-%S')}.json"
     )
     session_name = (
-        (payload.get("session_name") or existing_session_name or default_pg_name).strip()
+        (payload.get("session_name") or (existing_session_name if existing_row else "") or default_pg_name).strip()
     )
 
     postgame_bundle = {
@@ -1469,7 +1468,7 @@ def _build_and_save_postgame_session(
         "saved_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
     }
 
-    if clean_video:
+    if clean_video and existing_row:
         try:
             _save_postgame_annotations(clean_video, merged_annotations)
         except Exception as exc:
@@ -1819,6 +1818,21 @@ def open_session(filename):
     return redirect(mode_route_map.get(normalized_mode, url_for("tryout_mode")))
 
 
+def _clear_postgame_session_state() -> None:
+    """Clears stored Flask session keys so a new Post Game session starts blank."""
+    for key in (
+        "current_session_filename",
+        "active_session_id",
+        "loaded_session_bundle",
+        "postgame_loaded_session",
+        "postgame_session_id",
+        "postgame_session_name",
+        "postgame_video_filename",
+        "postgame_annotations",
+    ):
+        session.pop(key, None)
+
+
 @app.route("/start-mode/<mode_name>", methods=["GET"])
 def start_mode(mode_name):
     if "user_id" not in session:
@@ -1835,9 +1849,20 @@ def start_mode(mode_name):
     session["active_mode"] = valid_modes[mode_name]
     session["active_mode_slug"] = mode_name
 
-    # Only clear cache when explicitly creating a brand-new session (?new=1)
-    if request.args.get("new") == "1":
+    is_new = request.args.get("new") == "1"
+    if is_new:
         session.pop("current_session_filename", None)
+        session.pop("active_session_id", None)
+        session.pop("loaded_session_bundle", None)
+        if mode_name == "postgame":
+            for key in (
+                "postgame_loaded_session",
+                "postgame_session_id",
+                "postgame_session_name",
+                "postgame_video_filename",
+                "postgame_annotations",
+            ):
+                session.pop(key, None)
         for key in ALL_CACHE_KEYS:
             cache.delete(key)
 
@@ -1846,7 +1871,11 @@ def start_mode(mode_name):
     elif mode_name == "practice":
         return redirect(url_for("practice_mode"))
     else:
+        if is_new:
+            return redirect(url_for("postgame_mode", new=1))
         return redirect(url_for("postgame_mode"))
+
+
 
 
 @app.route("/export-session", methods=["GET"])
@@ -2023,6 +2052,24 @@ def postgame_mode():
     session["active_mode"] = "Post Game Mode"
     session["active_mode_slug"] = "postgame"
 
+    is_new_session = (
+        request.args.get("new") in ("1", "true", "yes")
+        or bool(session.pop("new_session_requested", False))
+    )
+    postgame_sessions = _list_postgame_video_sessions()
+
+    if is_new_session:
+        _clear_postgame_session_state()
+        return render_template_string(
+            POSTGAME_MODE_HTML,
+            shared_nav=SHARED_NAV,
+            active_mode="Post Game Mode",
+            video_filename="",
+            session_name="",
+            annotations=[],
+            postgame_sessions=postgame_sessions,
+        )
+
     raw_video = (request.args.get("video") or request.args.get("video_filename") or "").strip()
     selected_session = (request.args.get("session") or request.args.get("session_name") or "").strip()
     user_id = session.get("user_id")
@@ -2128,7 +2175,6 @@ def postgame_mode():
             print(f"[postgame_mode] DB annotations fallback failed: {db_exc}")
 
     annotations.sort(key=lambda item: _safe_float_time(item.get("start_time"), 0.0))
-    postgame_sessions = _list_postgame_video_sessions()
 
     return render_template_string(
         POSTGAME_MODE_HTML,
@@ -2139,6 +2185,8 @@ def postgame_mode():
         annotations=annotations,
         postgame_sessions=postgame_sessions,
     )
+
+
 ALLOW_ANY_VIDEO_EXTENSION = True
 
 
@@ -4635,12 +4683,16 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
         const PG_BLOB_STORE = window.__EB_PG_BLOB_STORE__ || (window.__EB_PG_BLOB_STORE__ = new Map());
         const AUDIO_PAD_SEC = 2.0;
 
+        const urlParams = new URLSearchParams(window.location.search);
+        const isInitialNewSession = urlParams.get("new") === "1" || urlParams.get("new") === "true";
+
         let activeBlobUrl = null;
-        let currentAnnotations = {{ annotations | tojson if annotations else '[]' }};
+        let currentAnnotations = isInitialNewSession ? [] : ({{ annotations | tojson if annotations else '[]' }});
         window.postgameAnnotations = Array.isArray(currentAnnotations) ? currentAnnotations.slice() : [];
-        window.postgameVideoFilename = window.postgameVideoFilename || "";
-        window.postgameActiveSessionId = window.postgameActiveSessionId || "";
-        window.postgameActiveSessionName = window.postgameActiveSessionName || "";
+        window.postgameVideoFilename = isInitialNewSession ? "" : (window.postgameVideoFilename || "");
+        window.postgameActiveSessionId = isInitialNewSession ? "" : (window.postgameActiveSessionId || "");
+        window.postgameActiveSessionName = isInitialNewSession ? "" : (window.postgameActiveSessionName || "");
+        window.postgameIsNewSession = isInitialNewSession;
 
         let isHoldingSpeak = false;
         let speakStartSec = 0.0;
@@ -4651,6 +4703,23 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
         let stopSpeakTimer = null;
 
         function resolvePostgameVideoFilename() {
+            if (window.postgameIsNewSession) {
+                const fileInput =
+                    document.getElementById("pg-local-video-input") ||
+                    document.getElementById("postgameVideoInput") ||
+                    document.querySelector('input[type="file"][accept*="video"]') ||
+                    document.querySelector('input[type="file"]');
+                const pickedFile = fileInput && fileInput.files ? fileInput.files[0] : undefined;
+                const pickedName = pickedFile && typeof pickedFile.name === "string"
+                    ? pickedFile.name.split(/[\\/]/).pop().trim()
+                    : "";
+                if (pickedName) {
+                    window.postgameVideoFilename = pickedName;
+                    try { sessionStorage.setItem("eb_pg_video_filename", pickedName); } catch (_) {}
+                }
+                return pickedName || (window.postgameVideoFilename || "");
+            }
+
             const fileInput =
                 document.getElementById("pg-local-video-input") ||
                 document.getElementById("postgameVideoInput") ||
@@ -4663,7 +4732,7 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
             const storedVideo = (sessionStorage.getItem("eb_pg_video_filename") || "").trim();
             const headingEl = document.getElementById("pg-session-video-name") || document.getElementById("postgameSessionName");
             const headingText = (headingEl ? headingEl.textContent : "")
-                .replace(/^Session:\\s*/i, "")
+                .replace(/^Session:\s*/i, "")
                 .trim();
 
             const rawName = (
@@ -4688,6 +4757,9 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
         }
 
         function getSessionName() {
+            if (window.postgameIsNewSession) {
+                return (window.postgameActiveSessionName || "").trim();
+            }
             const root = document.getElementById("postgame-workspace");
             const fromRoot = root ? (root.dataset.sessionName || "").trim() : "";
             return fromRoot || (window.postgameActiveSessionName || "").trim();
@@ -4697,6 +4769,8 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
             const trimmed = (name || "").trim();
             if (trimmed && trimmed !== "Load Same Local Video") {
                 window.postgameVideoFilename = trimmed;
+            } else if (!trimmed) {
+                window.postgameVideoFilename = "";
             }
             const cleanName = trimmed || "Load Same Local Video";
             const root = document.getElementById("postgame-workspace");
@@ -4713,6 +4787,7 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
             const loadedId = sessionData.id || sessionData.session_id || "";
             if (loadedId) {
                 window.postgameActiveSessionId = String(loadedId).trim();
+                window.postgameIsNewSession = false;
             }
 
             const loadedName = (sessionData.session_name || "").toString().trim();
@@ -5047,8 +5122,75 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
             }
         }
 
+        function resetPostGameBlankSessionState() {
+            window.postgameActiveSessionId = "";
+            window.postgameActiveSessionName = "";
+            window.postgameVideoFilename = "";
+            window.postgameIsNewSession = true;
+            window.postgameAnnotations = [];
+            currentAnnotations = [];
+
+            if (activeBlobUrl) {
+                try {
+                    URL.revokeObjectURL(activeBlobUrl);
+                } catch (_) {}
+                activeBlobUrl = null;
+            }
+
+            try {
+                sessionStorage.removeItem("eb_pg_video_filename");
+                sessionStorage.removeItem("eb_pg_active_session_id");
+                sessionStorage.removeItem("eb_pg_active_session_name");
+            } catch (_) {}
+
+            const root = document.getElementById("postgame-workspace");
+            if (root) {
+                root.dataset.sessionId = "";
+                root.dataset.sessionName = "";
+                root.dataset.videoFilename = "";
+                root.dataset.newSession = "1";
+            }
+
+            const headingEl =
+                document.getElementById("pg-session-video-name") ||
+                document.getElementById("postgameSessionName");
+            if (headingEl) {
+                headingEl.textContent = "Session: New Post Game Session";
+            }
+
+            const fileInput =
+                document.getElementById("pg-local-video-input") ||
+                document.getElementById("postgameVideoInput") ||
+                document.querySelector('input[type="file"][accept*="video"]') ||
+                document.querySelector('input[type="file"]');
+            if (fileInput) {
+                fileInput.value = "";
+            }
+
+            const videoEl =
+                document.getElementById("pg-video-player") ||
+                document.querySelector("video");
+            if (videoEl) {
+                videoEl.pause();
+                videoEl.removeAttribute("src");
+                videoEl.load();
+            }
+
+            renderAnnotationsList([]);
+            updateCurrentTimeDisplay();
+        }
+
         function createNewPostGameSession() {
-            const picker = document.getElementById("pg-local-video-input");
+            resetPostGameBlankSessionState();
+            const url = new URL(window.location.href);
+            url.searchParams.set("new", "1");
+            window.history.replaceState({}, "", url.toString());
+
+            const picker =
+                document.getElementById("pg-local-video-input") ||
+                document.getElementById("postgameVideoInput") ||
+                document.querySelector('input[type="file"][accept*="video"]') ||
+                document.querySelector('input[type="file"]');
             if (picker) {
                 picker.value = "";
                 picker.click();
@@ -5063,24 +5205,28 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
                         ? extraPayload.annotations.slice()
                         : (Array.isArray(window.postgameAnnotations) ? window.postgameAnnotations.slice() : currentAnnotations.slice())
                 ).sort((a, b) => (parseFloat(a.start_time) || 0) - (parseFloat(b.start_time) || 0));
-        
+
                 const recordCount = sortedAnnotations.length;
-                const sessionId = (
-                    extraPayload.session_id ||
-                    window.postgameActiveSessionId ||
-                    ""
-                ).toString().trim();
-        
+                const isNew = Boolean(window.postgameIsNewSession && !window.postgameActiveSessionId);
+                const sessionId = isNew
+                    ? ""
+                    : (
+                        extraPayload.session_id ||
+                        window.postgameActiveSessionId ||
+                        ""
+                    ).toString().trim();
+
                 const sessionName = (
                     extraPayload.session_name ||
                     getSessionName() ||
                     (videoFilename ? `PostGame_${videoFilename}` : "")
                 ).toString().trim();
-        
+
                 const payload = Object.assign(
                     {
                         mode: "Post Game Mode",
                         mode_slug: "postgame",
+                        is_new_session: isNew,
                         session_id: sessionId || undefined,
                         session_name: sessionName || undefined,
                         video_filename: videoFilename,
@@ -5090,14 +5236,14 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
                     },
                     extraPayload
                 );
-        
+
                 const res = await fetch("/postgame-mode/save-session-db", {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
                     credentials: "same-origin",
                     body: JSON.stringify(payload),
                 });
-        
+
                 const rawText = await res.text();
                 let data = {};
                 try {
@@ -5105,18 +5251,18 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
                 } catch (_) {
                     throw new Error(`HTTP ${res.status} non-JSON response`);
                 }
-        
+
                 if (!res.ok || data.error || data.success === false) {
                     throw new Error(data.error || `HTTP ${res.status}`);
                 }
-        
+
                 hydratePostgameSessionState({
                     id: data.session_id || sessionId,
                     session_name: data.session_name || sessionName,
                     video_filename: data.video_filename || videoFilename,
                     annotations: Array.isArray(data.annotations) ? data.annotations : sortedAnnotations,
                 });
-        
+
                 return data;
             } catch (err) {
                 const msg = (err && err.message) ? err.message : String(err);
@@ -5126,7 +5272,7 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
                 throw err;
             }
         }
-        
+
         async function saveAndExportPostGameJson() {
             const videoFilename = resolvePostgameVideoFilename();
             const sessionName = getSessionName() || (videoFilename ? `PostGame_${videoFilename}` : "");
@@ -5174,6 +5320,15 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
             const video = document.getElementById("pg-video-player");
             const fileInput = document.getElementById("pg-local-video-input");
             const reattachStrip = document.getElementById("pg-reattach-strip");
+
+            if (isInitialNewSession) {
+                resetPostGameBlankSessionState();
+                urlParams.delete("new");
+                const cleanQuery = urlParams.toString();
+                const cleanUrl = window.location.pathname + (cleanQuery ? "?" + cleanQuery : "");
+                window.history.replaceState({}, "", cleanUrl);
+            }
+
             const filename = getVideoFilename();
 
             if (video) {
@@ -5206,8 +5361,10 @@ POSTGAME_MODE_HTML = """<!DOCTYPE html>
             const cached = filename && filename !== "Load Same Local Video" ? PG_BLOB_STORE.get(filename) : null;
             if (cached) {
                 attachLocalVideoFile(cached);
-            } else if (reattachStrip) {
+            } else if (reattachStrip && !window.postgameIsNewSession) {
                 reattachStrip.style.display = "flex";
+            } else if (reattachStrip) {
+                reattachStrip.style.display = "none";
             }
 
             renderAnnotationsList(currentAnnotations);
