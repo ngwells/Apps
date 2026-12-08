@@ -3767,6 +3767,40 @@ LANDING_PAGE_HTML = """
             .replace(/"/g, '"');
     }
 
+    function getSessionRecordCount(slug, item) {
+        if (!item || typeof item !== 'object') return 0;
+
+        const directCandidates = [
+            item.recordCount,
+            item.record_count,
+            item.annotations_count,
+            item.count
+        ];
+        for (let i = 0; i < directCandidates.length; i++) {
+            const val = directCandidates[i];
+            if (typeof val === 'number' && Number.isFinite(val)) {
+                return val;
+            }
+            if (typeof val === 'string' && val.trim() !== '' && !Number.isNaN(Number(val))) {
+                return Number(val);
+            }
+        }
+
+        if (slug === 'postgame') {
+            if (Array.isArray(item.annotations)) {
+                return item.annotations.length;
+            }
+            if (item.bundle && Array.isArray(item.bundle.annotations)) {
+                return item.bundle.annotations.length;
+            }
+            if (item.bundle && typeof item.bundle.record_count === 'number') {
+                return item.bundle.record_count;
+            }
+        }
+
+        return 0;
+    }
+
     function renderModeList(slug) {
         const container = document.getElementById('sessions-' + slug);
         if (!container) return;
@@ -3776,10 +3810,11 @@ LANDING_PAGE_HTML = """
             return;
         }
         container.innerHTML = '<div class="session-list">' + list.map(function (item, idx) {
+            const count = getSessionRecordCount(slug, item);
             return '<div class="session-row">' +
                 '<button type="button" class="session-name" data-slug="' + slug + '" data-idx="' + idx + '">' + escapeHtml(item.name) + '</button>' +
                 '<div class="session-meta">' +
-                '<span class="session-pill">' + (item.recordCount || 0) + ' records</span>' +
+                '<span class="session-pill">' + count + ' records</span>' +
                 '<button type="button" class="session-open-link" data-slug="' + slug + '" data-idx="' + idx + '">Open Session →</button>' +
                 '</div></div>';
         }).join('') + '</div>';
