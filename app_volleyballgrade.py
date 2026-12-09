@@ -5672,7 +5672,8 @@ UPLOAD_PAGE_HTML = """<!DOCTYPE html>
 <meta name="viewport" content="width=device-width, initial-scale=1.0"> 
 <title>Data Upload Manager</title> 
 """ + SHARED_CSS + """ 
-<style> 
+<!-- use this style if TEST Mode -->
+<!--<style> 
  .data-block, .upload-block {background: #f1f3f5; border-radius: 8px; padding: 15px; margin-bottom: 20px; max-height: 250px; overflow-y: auto; } 
  .upload-block { background: #e3f2fd; border: 1px solid #90caf9; } 
  .upload-flex-grid {display: grid; grid-template-columns: 1fr; gap: 20px; margin-top: 20px; } 
@@ -5682,7 +5683,76 @@ UPLOAD_PAGE_HTML = """<!DOCTYPE html>
  .upload-zone input[type="file"] { margin: 15px 0; width: 100%; } 
  .upload-zone button { width: 100%; } 
  .badge-alert { background: var(--danger-color); color: white; padding: 3px 6px; font-size: 11px; font-weight: bold; border-radius: 4px; display: inline-block; } 
-</style> 
+</style> -->
+<!-- ignore this style if TEST Mode -->
+<style>
+  .data-block, .upload-block {
+    background: #f1f3f5;
+    border-radius: 8px;
+    padding: 15px;
+    margin-bottom: 20px;
+    max-height: 250px;
+    overflow-y: auto;
+  }
+
+  .upload-block {
+    background: #e3f2fd;
+    border: 1px solid #90caf9;
+  }
+
+  .upload-flex-grid {
+    box-sizing: border-box;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 20px;
+    margin-top: 20px;
+    width: 100%;
+    height: 100%;
+    align-items: stretch;
+  }
+
+  .upload-zone {
+    box-sizing: border-box;
+    border: 2px dashed var(--primary-color);
+    padding: 25px;
+    text-align: center;
+    background: #f8f9fa;
+    border-radius: 8px;
+    width: 100%;
+    height: 100%;
+    min-height: 220px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+  }
+
+  /* Ignored or commented out:
+  .upload-zone.override {
+    border-color: var(--danger-color);
+    background: #fff5f5;
+  }
+  */
+
+  .upload-zone input[type="file"] {
+    margin: 15px 0;
+    width: 100%;
+  }
+
+  .upload-zone button {
+    width: 100%;
+  }
+
+  .badge-alert {
+    background: var(--danger-color);
+    color: white;
+    padding: 3px 6px;
+    font-size: 11px;
+    font-weight: bold;
+    border-radius: 4px;
+    display: inline-block;
+  }
+</style>
 </head> 
 <body> 
 """ + SHARED_NAV + """
