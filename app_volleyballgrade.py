@@ -3779,7 +3779,7 @@ LANDING_PAGE_HTML = """
             </div>
 
             <div class="mode-card">
-                <span class="badge badge-independent">Independent Mode</span>
+                <span class="badge badge-active">Independent Mode</span>
                 <div class="mode-title">Post Game Mode</div>
                 <div class="mode-desc">Post-game evaluation workspace with its own independent Post Game sessions.</div>
                 <a class="create-btn" href="/start-mode/postgame?new=1" onclick="sessionStorage.setItem('evalbricks_active_mode', 'Post Game Mode')">+ Create New Session</a>
