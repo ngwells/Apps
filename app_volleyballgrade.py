@@ -3748,7 +3748,7 @@ LANDING_PAGE_HTML = """
 
         <div class="hero">
             <h1>Eval<span>Bricks</span> Workspace Modes</h1>
-            <p>Each mode maintains its own cloud-saved sessions synced across all your devices.</p>
+            <p>Cloud-saved sessions by mode.</p>
         </div>
 
         <div class="modes-grid">
