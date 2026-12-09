@@ -5527,22 +5527,122 @@ SOCCER_INTERFACE_HTML = """<!DOCTYPE html>
 <meta name="viewport" content="width=device-width, initial-scale=1.0"> 
 <title>Audio Voice Logger</title> 
 """ + SHARED_CSS + """ 
-<style> 
- .btn-record { background: var(--danger-color); color: white; } 
- .btn-stop { background: var(--success-color); color: white; } 
- .btn-process { background: var(--info-color); color: white; } 
- .btn-save { background: var(--primary-color); color: white; } 
- .btn-save-processed { background: var(--purple-color); color: white; } 
- #status { margin: 20px 0; font-weight: bold; color: #555; text-align: center; } 
- .flex-container {display: grid; grid-template-columns: 1fr; gap: 20px; margin-top: 20px; } 
- @media(min-width: 768px) { .flex-container { grid-template-columns: 1fr 1fr; } } 
- .history-container { width: 100%; text-align: left; } 
- .history-list {background: #fff; border: 1px solid #ddd; border-radius: 8px; padding: 0; list-style: none; max-height: 300px; overflow-y: auto; } 
- .history-item { padding: 12px; border-bottom: 1px solid #eee; font-size: 13px; display: flex; justify-content: space-between; align-items: center; } 
- .timestamp { color: #888; font-weight: bold; margin-right: 5px; font-size: 11px; flex-shrink: 0; } 
- .transcript-text { flex-grow: 1; margin: 0 10px; }
- .score-badge { background: #e2e8f0; color: #2d3748; padding: 2px 6px; border-radius: 4px; font-size: 11px; font-weight: bold; flex-shrink: 0; }
-</style> 
+<style>
+  :root {
+    --primary-color: #2563eb;
+    --primary-hover: #1d4ed8;
+    --success-color: #16a34a;
+    --danger-color: #dc2626;
+    --info-color: #0284c7;
+    --purple-color: #7c3aed;
+    --dark-bg: #0b1120;
+    --card-bg: #111827;
+    --surface-elevated: #1e293b;
+    --border-subtle: rgba(148, 163, 184, 0.18);
+    --text-main: #f8fafc;
+    --text-muted: #94a3b8;
+  }
+
+  .btn-record {
+    background: var(--danger-color);
+    color: #ffffff;
+  }
+
+  .btn-stop {
+    background: var(--success-color);
+    color: #ffffff;
+  }
+
+  .btn-process {
+    background: var(--info-color);
+    color: #ffffff;
+  }
+
+  .btn-save {
+    background: var(--primary-color);
+    color: #ffffff;
+  }
+
+  .btn-save-processed {
+    background: var(--purple-color);
+    color: #ffffff;
+  }
+
+  #status {
+    margin: 20px 0;
+    font-weight: bold;
+    color: var(--text-muted);
+    text-align: center;
+  }
+
+  .flex-container {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 20px;
+    margin-top: 20px;
+  }
+
+  @media (min-width: 768px) {
+    .flex-container {
+      grid-template-columns: 1fr 1fr;
+    }
+  }
+
+  .history-container {
+    width: 100%;
+    text-align: left;
+  }
+
+  .history-list {
+    background: var(--card-bg);
+    border: 1px solid var(--border-subtle);
+    border-radius: 8px;
+    padding: 0;
+    list-style: none;
+    max-height: 300px;
+    overflow-y: auto;
+    color: var(--text-main);
+  }
+
+  .history-item {
+    padding: 12px;
+    border-bottom: 1px solid rgba(148, 163, 184, 0.12);
+    font-size: 13px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    color: var(--text-main);
+  }
+
+  .history-item:last-child {
+    border-bottom: none;
+  }
+
+  .timestamp {
+    color: var(--text-muted);
+    font-weight: bold;
+    margin-right: 5px;
+    font-size: 11px;
+    flex-shrink: 0;
+  }
+
+  .transcript-text {
+    flex-grow: 1;
+    margin: 0 10px;
+    color: #f1f5f9;
+  }
+
+  .score-badge {
+    background: rgba(37, 99, 235, 0.2);
+    color: #93c5fd;
+    border: 1px solid rgba(59, 130, 246, 0.35);
+    padding: 2px 6px;
+    border-radius: 4px;
+    font-size: 11px;
+    font-weight: bold;
+    flex-shrink: 0;
+  }
+</style>
 </head> 
 <body> 
 """ + SHARED_NAV + """
@@ -5795,8 +5895,23 @@ UPLOAD_PAGE_HTML = """<!DOCTYPE html>
 </style> -->
 <!-- ignore this style if TEST Mode -->
 <style>
-  .data-block, .upload-block {
-    background: #f1f3f5;
+  :root {
+    --primary-color: #2563eb;
+    --primary-hover: #1d4ed8;
+    --danger-color: #dc2626;
+    --dark-bg: #0b1120;
+    --card-bg: #111827;
+    --surface-muted: #1e293b;
+    --border-subtle: rgba(148, 163, 184, 0.18);
+    --text-main: #f8fafc;
+    --text-muted: #94a3b8;
+  }
+
+  .data-block,
+  .upload-block {
+    background: var(--card-bg);
+    color: var(--text-main);
+    border: 1px solid var(--border-subtle);
     border-radius: 8px;
     padding: 15px;
     margin-bottom: 20px;
@@ -5805,8 +5920,8 @@ UPLOAD_PAGE_HTML = """<!DOCTYPE html>
   }
 
   .upload-block {
-    background: #e3f2fd;
-    border: 1px solid #90caf9;
+    background: rgba(37, 99, 235, 0.08);
+    border: 1px solid rgba(59, 130, 246, 0.35);
   }
 
   .upload-flex-grid {
@@ -5822,10 +5937,11 @@ UPLOAD_PAGE_HTML = """<!DOCTYPE html>
 
   .upload-zone {
     box-sizing: border-box;
-    border: 2px dashed var(--primary-color);
+    border: 2px dashed rgba(96, 165, 250, 0.55);
     padding: 25px;
     text-align: center;
-    background: #f8f9fa;
+    background: var(--surface-muted);
+    color: var(--text-main);
     border-radius: 8px;
     width: 100%;
     height: 100%;
@@ -5846,15 +5962,22 @@ UPLOAD_PAGE_HTML = """<!DOCTYPE html>
   .upload-zone input[type="file"] {
     margin: 15px 0;
     width: 100%;
+    color: var(--text-muted);
   }
 
   .upload-zone button {
     width: 100%;
+    background: var(--primary-color);
+    color: #ffffff;
+  }
+
+  .upload-zone button:hover {
+    background: var(--primary-hover);
   }
 
   .badge-alert {
     background: var(--danger-color);
-    color: white;
+    color: #ffffff;
     padding: 3px 6px;
     font-size: 11px;
     font-weight: bold;
@@ -5929,20 +6052,121 @@ LINEUP_PAGE_HTML = """<!DOCTYPE html>
 <meta name="viewport" content="width=device-width, initial-scale=1.0"> 
 <title>Create Line Up</title> 
 """ + SHARED_CSS + """ 
-<style> 
- .placeholder-box { border: 2px dashed #ffc107; background: #fffde7; padding: 20px; border-radius: 8px; text-align: center; margin-bottom: 25px; } 
- .format-selector { display: flex; gap: 10px; margin: 20px 0; justify-content: center; } 
- .btn-format { background: white; color: var(--primary-color); border: 2px solid var(--primary-color); padding: 10px 20px; flex: 1; max-width: 150px; cursor: pointer; } 
- .btn-format.active { background: var(--primary-color); color: white; } 
- .btn-execute { background: var(--success-color); color: white; } 
- .btn-clear-frame { background: var(--danger-color); color: white; } 
- .llm-response-box { background: #f8f9fa; border: 1px solid #dee2e6; border-radius: 8px; padding: 20px; margin-top: 20px; min-height: 100px; } 
- .debug-panel { background: #f1f3f5; border-radius: 8px; padding: 15px; font-size: 12px; margin-top: 30px; } 
- .loader { display: none; text-align: center; font-weight: bold; color: #666; margin: 20px 0; } 
- .tactical-container { background-color: #2b2b2b; color: white; font-family: Arial, sans-serif; text-align: center; padding: 15px; border-radius: 8px; display: inline-block; max-width: 100%; }
- .tactical-hint { font-size: 13px; color: #ccc; }
- .board-wrapper { display: none; margin: 20px auto; text-align: center; }
-</style> 
+<style>
+  :root {
+    --primary-color: #2563eb;
+    --primary-hover: #1d4ed8;
+    --success-color: #16a34a;
+    --danger-color: #dc2626;
+    --dark-bg: #0b1120;
+    --card-bg: #111827;
+    --surface-elevated: #1e293b;
+    --border-subtle: rgba(148, 163, 184, 0.18);
+    --text-main: #f8fafc;
+    --text-muted: #94a3b8;
+  }
+
+  .placeholder-box {
+    border: 2px dashed rgba(251, 191, 36, 0.45);
+    background: rgba(245, 158, 11, 0.08);
+    color: #fde68a;
+    padding: 20px;
+    border-radius: 8px;
+    text-align: center;
+    margin-bottom: 25px;
+  }
+
+  .format-selector {
+    display: flex;
+    gap: 10px;
+    margin: 20px 0;
+    justify-content: center;
+  }
+
+  .btn-format {
+    background: var(--surface-elevated);
+    color: #93c5fd;
+    border: 2px solid rgba(59, 130, 246, 0.45);
+    padding: 10px 20px;
+    flex: 1;
+    max-width: 150px;
+    cursor: pointer;
+    border-radius: 8px;
+    font-weight: 600;
+  }
+
+  .btn-format:hover {
+    border-color: var(--primary-color);
+    color: #ffffff;
+  }
+
+  .btn-format.active {
+    background: var(--primary-color);
+    border-color: var(--primary-color);
+    color: #ffffff;
+  }
+
+  .btn-execute {
+    background: var(--success-color);
+    color: #ffffff;
+  }
+
+  .btn-clear-frame {
+    background: var(--danger-color);
+    color: #ffffff;
+  }
+
+  .llm-response-box {
+    background: var(--card-bg);
+    color: var(--text-main);
+    border: 1px solid var(--border-subtle);
+    border-radius: 8px;
+    padding: 20px;
+    margin-top: 20px;
+    min-height: 100px;
+  }
+
+  .debug-panel {
+    background: var(--surface-elevated);
+    color: #e2e8f0;
+    border: 1px solid var(--border-subtle);
+    border-radius: 8px;
+    padding: 15px;
+    font-size: 12px;
+    margin-top: 30px;
+  }
+
+  .loader {
+    display: none;
+    text-align: center;
+    font-weight: bold;
+    color: var(--text-muted);
+    margin: 20px 0;
+  }
+
+  .tactical-container {
+    background-color: var(--card-bg);
+    border: 1px solid var(--border-subtle);
+    color: #ffffff;
+    font-family: Arial, sans-serif;
+    text-align: center;
+    padding: 15px;
+    border-radius: 8px;
+    display: inline-block;
+    max-width: 100%;
+  }
+
+  .tactical-hint {
+    font-size: 13px;
+    color: var(--text-muted);
+  }
+
+  .board-wrapper {
+    display: none;
+    margin: 20px auto;
+    text-align: center;
+  }
+</style>
 </head> 
 <body> 
 """ + SHARED_NAV + """
@@ -7032,6 +7256,8 @@ setTimeout(autoSyncBoards, 50);
 </script>
 </body> 
 </html>"""
+
+
 ANALYTICS_PAGE_HTML = """<!DOCTYPE html> 
 <html lang="en"> 
 <head> 
@@ -7039,16 +7265,70 @@ ANALYTICS_PAGE_HTML = """<!DOCTYPE html>
 <meta name="viewport" content="width=device-width, initial-scale=1.0"> 
 <title>Analytics & Reports</title> 
 """ + SHARED_CSS + """ 
-<style> 
- .section-box { background: #fff; border: 1px solid #dee2e6; border-radius: 8px; padding: 20px; margin-bottom: 25px; } 
- .metric-banner { background: #f1f3f5; border: 1px solid #ccc; padding: 20px; border-radius: 8px; margin-bottom: 25px; } 
- .metric-banner button { width: 100%; margin-top: 10px; } 
- @media(min-width: 768px) {
-    .metric-banner { display: flex; align-items: center; justify-content: space-between; } 
-    .metric-banner button { width: auto; margin-top: 0; } 
- } 
- .badge-alert { background: var(--danger-color); color: white; padding: 2px 5px; font-size: 10px; font-weight: bold; border-radius: 3px; } 
-</style> 
+<style>
+  :root {
+    --primary-color: #2563eb;
+    --primary-hover: #1d4ed8;
+    --danger-color: #dc2626;
+    --dark-bg: #0b1120;
+    --card-bg: #111827;
+    --surface-elevated: #1e293b;
+    --border-subtle: rgba(148, 163, 184, 0.18);
+    --text-main: #f8fafc;
+    --text-muted: #94a3b8;
+  }
+
+  .section-box {
+    background: var(--card-bg);
+    color: var(--text-main);
+    border: 1px solid var(--border-subtle);
+    border-radius: 8px;
+    padding: 20px;
+    margin-bottom: 25px;
+  }
+
+  .metric-banner {
+    background: var(--surface-elevated);
+    color: var(--text-main);
+    border: 1px solid var(--border-subtle);
+    padding: 20px;
+    border-radius: 8px;
+    margin-bottom: 25px;
+  }
+
+  .metric-banner button {
+    width: 100%;
+    margin-top: 10px;
+    background: var(--primary-color);
+    color: #ffffff;
+  }
+
+  .metric-banner button:hover {
+    background: var(--primary-hover);
+  }
+
+  @media (min-width: 768px) {
+    .metric-banner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .metric-banner button {
+      width: auto;
+      margin-top: 0;
+    }
+  }
+
+  .badge-alert {
+    background: var(--danger-color);
+    color: #ffffff;
+    padding: 2px 5px;
+    font-size: 10px;
+    font-weight: bold;
+    border-radius: 3px;
+  }
+</style>
 <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/plotly.js-dist-min@2.27.0/plotly.min.js"></script>
 </head> 
