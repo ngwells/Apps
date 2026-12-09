@@ -5856,7 +5856,7 @@ LINEUP_PAGE_HTML = """<!DOCTYPE html>
         <!-- Interactive Soccer Formation Board -->
         <div id="soccer-pitch-wrapper" class="board-wrapper" style="display: block;">
             <div class="tactical-container">
-                <h3 style="margin-top: 0;">Interactive Soccer Formation Board (<span id="active-soccer-format-label">7v7</span>)</h3>
+                <h3 style="margin-top: 0;color: #ffffff;">Interactive Soccer Formation Board (<span id="active-soccer-format-label">7v7</span>)</h3>
                 <p class="tactical-hint">Click and drag any player position. Labels update dynamically based on field zones!</p>
                 <canvas id="soccerPitchCanvas" width="400" height="617" style="background-color: #2d6a30; border: 3px solid white; box-shadow: 0px 4px 15px rgba(0,0,0,0.5); cursor: pointer; touch-action: none; max-width: 100%;"></canvas>
             </div>
@@ -5865,7 +5865,7 @@ LINEUP_PAGE_HTML = """<!DOCTYPE html>
         <!-- Interactive Volleyball Court Board -->
         <div id="volleyball-court-wrapper" class="board-wrapper">
             <div class="tactical-container">
-                <h3 style="margin-top: 0;">Interactive Volleyball Court Board (<span id="active-volleyball-format-label">6x6</span>)</h3>
+                <h3 style="margin-top: 0;color: #ffffff;">Interactive Volleyball Court Board (<span id="active-volleyball-format-label">6x6</span>)</h3>
                 <p class="tactical-hint">Click and drag any player across the 6 bottom-half court zones. Labels update dynamically by zone/side!</p>
                 <canvas id="volleyballCourtCanvas" width="400" height="667" style="background-color: #c88a4b; border: 3px solid white; box-shadow: 0px 4px 15px rgba(0,0,0,0.5); cursor: pointer; touch-action: none; max-width: 100%;"></canvas>
             </div>
@@ -5874,7 +5874,7 @@ LINEUP_PAGE_HTML = """<!DOCTYPE html>
         <!-- Interactive Full-Court Basketball Board -->
         <div id="basketball-court-wrapper" class="board-wrapper">
             <div class="tactical-container">
-                <h3 style="margin-top: 0;">Interactive Basketball Full Court Board (<span id="active-basketball-format-label">5v5</span>)</h3>
+                <h3 style="margin-top: 0;color: #ffffff;">Interactive Basketball Full Court Board (<span id="active-basketball-format-label">5v5</span>)</h3>
                 <p class="tactical-hint">Click and drag any player anywhere across the full court. Labels update dynamically by court zone & spacing!</p>
                 <canvas id="basketballCourtCanvas" width="400" height="747" style="background-color: #c88a4b; border: 3px solid white; box-shadow: 0px 4px 15px rgba(0,0,0,0.5); cursor: pointer; touch-action: none; max-width: 100%;"></canvas>
             </div>
@@ -5885,7 +5885,7 @@ LINEUP_PAGE_HTML = """<!DOCTYPE html>
     <button type="button" id="execute-btn" class="btn-execute" onclick="runTacticalPrompt()">Execute Blueprint Generation</button>
     <button type="button" id="clear-btn" class="btn-clear-frame" onclick="clearBlueprintFrame()">Clear Frame</button>
 </div>
-<div class="loader" id="loading-spinner">Querying structural Mistral network matrix layers...</div>
+<div class="loader" id="loading-spinner">Building Formation and Position Descriptions...</div>
 
 <h3>2. Generated Dataframe Array</h3>
 <div class="llm-response-box table-wrap" id="response-anchor" style="overflow-x: auto; padding: 16px; border-radius: 10px; border: 1px solid #e5e7eb; background: #fff;">
