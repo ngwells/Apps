@@ -3753,7 +3753,7 @@ LANDING_PAGE_HTML = """
 
         <div class="modes-grid">
             <div class="mode-card">
-                <span class="badge badge-active">Active Workspace</span>
+                <span class="badge badge-active">Independent Mode</span>
                 <div class="mode-title">TryOut Mode</div>
                 <div class="mode-desc">Full tryout evaluation workspace with independent TryOut sessions.</div>
                 <a class="create-btn" href="/start-mode/tryout?new=1" onclick="sessionStorage.setItem('evalbricks_active_mode', 'TryOut Mode')">+ Create New Session</a>
@@ -3766,7 +3766,7 @@ LANDING_PAGE_HTML = """
             </div>
 
             <div class="mode-card">
-                <span class="badge badge-independent">Independent Mode</span>
+                <span class="badge badge-independent">Coming Soon</span>
                 <div class="mode-title">Practice Mode</div>
                 <div class="mode-desc">Practice evaluation workspace with its own independent Practice sessions.</div>
                 <a class="create-btn" href="/start-mode/practice?new=1" onclick="sessionStorage.setItem('evalbricks_active_mode', 'Practice Mode')">+ Create New Session</a>
@@ -5448,7 +5448,8 @@ SOCCER_INTERFACE_HTML = """<!DOCTYPE html>
     <div class="btn-group" style="border-top: 1px solid #eee; padding-top: 20px;"> 
         <button id="process-btn" class="btn-process" {% if not has_raw %}disabled{% endif %}>Split & Process Rows</button> 
         <button id="export-btn" class="btn-save" {% if not has_raw %}disabled{% endif %}>Export Raw CSV</button> 
-        <button id="export-processed-btn" class="btn-save-processed" {% if not has_processed %}disabled{% endif %}>Export Processed CSV</button> 
+        <!-- Testing Modes -->
+        <!--<button id="export-processed-btn" class="btn-save-processed" {% if not has_processed %}disabled{% endif %}>Export Processed CSV</button> -->
     </div> 
     <div id="status">Status: Idle</div> 
     <div class="flex-container"> 
@@ -5727,7 +5728,8 @@ UPLOAD_PAGE_HTML = """<!DOCTYPE html>
                 <button type="submit" style="background: var(--success-color); color:white;">Upload Position Descriptions</button> 
             </form> 
         </div> 
-        <div class="upload-zone override"> 
+        <!-- TESTING MODE -->
+        <!-- <div class="upload-zone override"> 
             <form action="/upload-manager/override-processed" method="POST" enctype="multipart/form-data"> 
                 <label style="font-weight:bold; display:block; color:#c0392b;">Sandbox Testing Mock</label> 
                 <span style="font-size: 11px; color: #7f8c8d; display:block;">Forces override of Processed & Exploded frame</span> 
@@ -5735,7 +5737,7 @@ UPLOAD_PAGE_HTML = """<!DOCTYPE html>
                 <input type="file" name="mock_processed_csv" accept=".csv" required> 
                 <button type="submit" style="background: var(--danger-color); color:white;">Inject Test Override</button> 
             </form> 
-        </div> 
+        </div> -->
     </div> 
 </div> 
 </body> 
