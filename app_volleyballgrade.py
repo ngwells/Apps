@@ -5907,6 +5907,17 @@ UPLOAD_PAGE_HTML = """<!DOCTYPE html>
     --text-muted: #94a3b8;
   }
 
+  .page-title {
+    color: #ffffff;
+  }
+
+  .section-heading,
+  .history-container h2,
+  .history-container h3,
+  .history-container h4 {
+    color: #ffffff;
+  }
+
   .data-block,
   .upload-block {
     background: var(--card-bg);
