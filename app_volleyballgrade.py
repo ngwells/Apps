@@ -6951,8 +6951,8 @@ ANALYTICS_PAGE_HTML = """<!DOCTYPE html>
     
     <div class="metric-banner"> 
         <div> 
-            <strong>Semantic Player-to-Position Evaluation System</strong> 
-            <p style="margin:5px 0 0 0; font-size:12px; color:#666;">Calculates Cosine Similarity matrices and builds fast player word clouds.</p> 
+            <strong>Player-to-Position Evaluation System</strong> 
+            <p style="margin:5px 0 0 0; font-size:12px; color:#666;">Calculate Matching and Metrics.</p> 
         </div> 
         <div class="btn-group" style="margin: 0;"> 
             <form action="/analytics/compute-metrics" method="POST" style="display:inline-block; margin:0;"> 
