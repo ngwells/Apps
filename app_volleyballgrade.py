@@ -7435,20 +7435,37 @@ ANALYTICS_PAGE_HTML = """<!DOCTYPE html>
 """ + SHARED_CSS + """ 
 <style>
   :root {
-    --primary-color: #2563eb;
-    --primary-hover: #1d4ed8;
-    --danger-color: #dc2626;
-
-    /* EvalBricks 4-Color Palette */
+    /* Core 4 EvalBricks Accent Colors & Shades */
     --eb-brick: #ea580c;
     --eb-brick-hover: #c2410c;
+    --eb-brick-deep: #9a3412;
+    --eb-brick-soft: rgba(234, 88, 12, 0.16);
+    --eb-brick-tint: #fdba74;
+
     --eb-cobalt: #2563eb;
     --eb-cobalt-hover: #1d4ed8;
+    --eb-cobalt-deep: #1e40af;
+    --eb-cobalt-soft: rgba(37, 99, 235, 0.18);
+    --eb-cobalt-tint: #93c5fd;
+
     --eb-amber: #f59e0b;
     --eb-amber-hover: #d97706;
+    --eb-amber-deep: #b45309;
+    --eb-amber-soft: rgba(245, 158, 11, 0.16);
+    --eb-amber-tint: #fcd34d;
+
     --eb-emerald: #10b981;
     --eb-emerald-hover: #059669;
+    --eb-emerald-deep: #047857;
+    --eb-emerald-soft: rgba(16, 185, 129, 0.16);
+    --eb-emerald-tint: #6ee7b7;
 
+    /* Aliases mapped to the 4 core accents */
+    --primary-color: var(--eb-cobalt);
+    --primary-hover: var(--eb-cobalt-hover);
+    --danger-color: var(--eb-brick);
+
+    /* Dark Slate Surfaces & Text Neutrals */
     --dark-bg: #0b1120;
     --card-bg: #111827;
     --surface-elevated: #1e293b;
@@ -7526,8 +7543,9 @@ ANALYTICS_PAGE_HTML = """<!DOCTYPE html>
   }
 
   .badge-alert {
-    background: var(--eb-brick);
-    color: #ffffff;
+    background: var(--eb-brick-soft);
+    color: var(--eb-brick-tint);
+    border: 1px solid var(--eb-brick);
     padding: 2px 6px;
     font-size: 10px;
     font-weight: bold;
@@ -7639,8 +7657,8 @@ ANALYTICS_PAGE_HTML = """<!DOCTYPE html>
                     transition: all 0.15s;
                     flex: 0 0 auto;
                     min-width: auto;
-                    border: 1px solid ${isActive ? 'var(--eb-cobalt, #2563eb)' : 'rgba(148, 163, 184, 0.28)'};
-                    background: ${isActive ? 'var(--eb-cobalt, #2563eb)' : 'var(--surface-elevated, #1e293b)'};
+                    border: 1px solid ${isActive ? '#2563eb' : 'rgba(148, 163, 184, 0.28)'};
+                    background: ${isActive ? '#2563eb' : '#1e293b'};
                     color: ${isActive ? '#ffffff' : '#93c5fd'};
                 `;
                 btn.onclick = () => {
@@ -7684,7 +7702,7 @@ ANALYTICS_PAGE_HTML = """<!DOCTYPE html>
 
             candidates.forEach((item, rankIdx) => {
                 const pct = Math.min(100, Math.max(0, (item.score * 100))).toFixed(1);
-                const tierColor = item.score >= 0.80 ? '#10b981' : (item.score >= 0.75 ? '#38bdf8' : '#f59e0b');
+                const tierColor = item.score >= 0.80 ? '#10b981' : (item.score >= 0.75 ? '#2563eb' : '#f59e0b');
                 const row = document.createElement('div');
                 row.style.cssText = `
                     display: grid; grid-template-columns: 42px 160px 1fr 75px; align-items: center; gap: 12px;
@@ -7730,6 +7748,7 @@ ANALYTICS_PAGE_HTML = """<!DOCTYPE html>
         renderSlide();
     </script>
     {% endif %}
+
 
         
     {% if barchart_data_json %} 
