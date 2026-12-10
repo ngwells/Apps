@@ -6037,11 +6037,11 @@ UPLOAD_PAGE_HTML = """<!DOCTYPE html>
   }
 
   .data-block.block-brick {
-    border-left: 3px solid var(--eb-brick);
+    border-left: 3px solid var(--eb-cobalt);
   }
 
   .data-block.block-emerald {
-    border-left: 3px solid var(--eb-emerald);
+    border-left: 3px solid var(-eb-brick-hover);
   }
 
   .upload-block {
@@ -6121,7 +6121,7 @@ UPLOAD_PAGE_HTML = """<!DOCTYPE html>
     <h2>Data Upload Manager</h2>
     <p style="color: var(--text-muted, #94a3b8);">Manage your imported spreadsheet files separately alongside your captured active voice logs.</p>
 
-    <h3 style="color: #93c5fd;">Active Uploaded Positions Spreadsheet Data</h3>
+    <h3 style="color: #1e40af;">Active Uploaded Positions Spreadsheet Data</h3>
     <div class="upload-block table-wrap">
         {% if uploaded_data_table %}
             {{ uploaded_data_table|safe }}
@@ -6130,7 +6130,7 @@ UPLOAD_PAGE_HTML = """<!DOCTYPE html>
         {% endif %}
     </div>
 
-    <h3 style="color: #fdba74;">Voice Stream Snapshot (Raw)</h3>
+    <h3 style="color: #9a3412;">Voice Stream Snapshot (Raw)</h3>
     <div class="data-block block-brick table-wrap">
         {% if raw_data_table %}
             {{ raw_data_table|safe }}
@@ -7991,7 +7991,7 @@ ANALYTICS_PAGE_HTML = """<!DOCTYPE html>
     </div> 
     {% endif %} 
     
-    <div class="section-box" style="border-left: 4px solid var(--primary-color);"> 
+    <div class="section-box" style="border-left: 4px solid var(--eb-brick-tint);"> 
         <h3>1. Live Voice Stream Ingestion (Raw Logs)</h3> 
         <div class="table-wrap"> 
             {% if raw_table %} 
@@ -8002,7 +8002,7 @@ ANALYTICS_PAGE_HTML = """<!DOCTYPE html>
         </div> 
     </div> 
     
-    <div class="section-box" style="border-left: 4px solid var(--purple-color);"> 
+    <div class="section-box" style="border-left: 4px solid var(--eb-cobalt);"> 
         <h3>2. Exploded Roster Logs {% if was_overridden %}<span class="badge-alert">Testing Override Active</span>{% endif %}</h3> 
         <div class="table-wrap"> 
             {% if processed_table %} 
@@ -8013,7 +8013,7 @@ ANALYTICS_PAGE_HTML = """<!DOCTYPE html>
         </div> 
     </div> 
     
-    <div class="section-box" style="border-left: 4px solid var(--success-color);"> 
+    <div class="section-box" style="border-left: 4px solid var(--eb-cobalt-soft);"> 
         <h3>3. Ingested External Metrics Spreadsheet</h3> 
         <div class="table-wrap"> 
             {% if uploaded_table %} 
