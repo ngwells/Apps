@@ -3982,6 +3982,28 @@ TRYOUT_MODE_HTML = """<!DOCTYPE html>
     --danger-color: #dc2626;
     --info-color: #0284c7;
     --purple-color: #7c3aed;
+
+    /* EvalBricks 4-Color Card Accents */
+    --eb-brick: #ea580c;
+    --eb-brick-bg: rgba(234, 88, 12, 0.16);
+    --eb-brick-border: rgba(251, 146, 60, 0.42);
+    --eb-brick-text: #fdba74;
+
+    --eb-cobalt: #2563eb;
+    --eb-cobalt-bg: rgba(37, 99, 235, 0.2);
+    --eb-cobalt-border: rgba(96, 165, 250, 0.42);
+    --eb-cobalt-text: #93c5fd;
+
+    --eb-amber: #f59e0b;
+    --eb-amber-bg: rgba(245, 158, 11, 0.16);
+    --eb-amber-border: rgba(251, 191, 36, 0.42);
+    --eb-amber-text: #fcd34d;
+
+    --eb-emerald: #10b981;
+    --eb-emerald-bg: rgba(16, 185, 129, 0.16);
+    --eb-emerald-border: rgba(52, 211, 153, 0.42);
+    --eb-emerald-text: #6ee7b7;
+
     --dark-bg: #0b1120;
     --card-bg: #111827;
     --surface-muted: #1e293b;
@@ -4170,11 +4192,17 @@ TRYOUT_MODE_HTML = """<!DOCTYPE html>
   }
 
   .card {
+    --card-accent: var(--eb-cobalt);
+    --card-badge-bg: var(--eb-cobalt-bg);
+    --card-badge-border: var(--eb-cobalt-border);
+    --card-badge-text: var(--eb-cobalt-text);
     background: linear-gradient(180deg, rgba(30, 41, 59, 0.65) 0%, rgba(15, 23, 42, 0.96) 100%);
     padding: 25px;
     border-radius: 12px;
     border: 1px solid var(--border-subtle);
-    border-top: 4px solid var(--primary-color);
+    border-top-width: 4px;
+    border-top-style: solid;
+    border-top-color: var(--card-accent);
     box-shadow: 0 8px 20px rgba(0, 0, 0, 0.25);
     text-align: left;
     transition: transform 0.2s, box-shadow 0.2s, border-color 0.2s;
@@ -4188,7 +4216,37 @@ TRYOUT_MODE_HTML = """<!DOCTYPE html>
   .card:hover {
     transform: translateY(-4px);
     box-shadow: 0 14px 28px rgba(0, 0, 0, 0.4);
-    border-color: rgba(96, 165, 250, 0.45);
+    border-color: var(--card-badge-border);
+    border-top-color: var(--card-accent);
+  }
+
+  /* Color Variants for Cards & Badges */
+  .card-brick {
+    --card-accent: var(--eb-brick);
+    --card-badge-bg: var(--eb-brick-bg);
+    --card-badge-border: var(--eb-brick-border);
+    --card-badge-text: var(--eb-brick-text);
+  }
+
+  .card-cobalt {
+    --card-accent: var(--eb-cobalt);
+    --card-badge-bg: var(--eb-cobalt-bg);
+    --card-badge-border: var(--eb-cobalt-border);
+    --card-badge-text: var(--eb-cobalt-text);
+  }
+
+  .card-amber {
+    --card-accent: var(--eb-amber);
+    --card-badge-bg: var(--eb-amber-bg);
+    --card-badge-border: var(--eb-amber-border);
+    --card-badge-text: var(--eb-amber-text);
+  }
+
+  .card-emerald {
+    --card-accent: var(--eb-emerald);
+    --card-badge-bg: var(--eb-emerald-bg);
+    --card-badge-border: var(--eb-emerald-border);
+    --card-badge-text: var(--eb-emerald-text);
   }
 
   .card h3 {
@@ -4206,9 +4264,9 @@ TRYOUT_MODE_HTML = """<!DOCTYPE html>
 
   .badge {
     display: inline-block;
-    background: rgba(37, 99, 235, 0.2);
-    color: #93c5fd;
-    border: 1px solid rgba(59, 130, 246, 0.35);
+    background: var(--card-badge-bg);
+    color: var(--card-badge-text);
+    border: 1px solid var(--card-badge-border);
     font-size: 11px;
     padding: 4px 8px;
     border-radius: 4px;
@@ -4261,7 +4319,7 @@ TRYOUT_MODE_HTML = """<!DOCTYPE html>
     </p>
 
     <div class="grid">
-        <a href="/soccer-grade" class="card" style="border-top-color: var(--danger-color)">
+        <a href="/soccer-grade" class="card card-brick">
             <div>
                 <h3>1. Voice Logger</h3>
                 <p>Voice-to-text logging assistant featuring automated player-by-player row splitting.</p>
@@ -4269,7 +4327,7 @@ TRYOUT_MODE_HTML = """<!DOCTYPE html>
             <span class="badge">Voice Input</span>
         </a>
 
-        <a href="/upload-manager" class="card" style="border-top-color: var(--primary-color)">
+        <a href="/upload-manager" class="card card-cobalt">
             <div>
                 <h3>2. Data Manager</h3>
                 <p>Upload external metrics data or spreadsheets and manage session assets.</p>
@@ -4277,7 +4335,7 @@ TRYOUT_MODE_HTML = """<!DOCTYPE html>
             <span class="badge">File Processing</span>
         </a>
 
-        <a href="/create-lineup" class="card" style="border-top-color: #ffc107">
+        <a href="/create-lineup" class="card card-amber">
             <div>
                 <h3>3. Create Line Up</h3>
                 <p>Build and arrange tactical team lineups utilizing active roster data templates.</p>
@@ -4285,7 +4343,7 @@ TRYOUT_MODE_HTML = """<!DOCTYPE html>
             <span class="badge">Tactics</span>
         </a>
 
-        <a href="/analytics" class="card" style="border-top-color: var(--success-color)">
+        <a href="/analytics" class="card card-emerald">
             <div>
                 <h3>4. Analytics</h3>
                 <p>Review raw files, processed logs, and uploaded metrics dashboards side by side.</p>
@@ -5535,6 +5593,17 @@ SOCCER_INTERFACE_HTML = """<!DOCTYPE html>
     --danger-color: #dc2626;
     --info-color: #0284c7;
     --purple-color: #7c3aed;
+
+    /* EvalBricks 4-Color Palette */
+    --eb-brick: #ea580c;
+    --eb-brick-hover: #c2410c;
+    --eb-cobalt: #2563eb;
+    --eb-cobalt-hover: #1d4ed8;
+    --eb-amber: #f59e0b;
+    --eb-amber-hover: #d97706;
+    --eb-emerald: #10b981;
+    --eb-emerald-hover: #059669;
+
     --dark-bg: #0b1120;
     --card-bg: #111827;
     --surface-elevated: #1e293b;
@@ -5543,24 +5612,47 @@ SOCCER_INTERFACE_HTML = """<!DOCTYPE html>
     --text-muted: #94a3b8;
   }
 
-  .btn-record {
-    background: var(--danger-color);
+  h1, h2, h3, h4 {
+    margin-top: 0;
     color: #ffffff;
+  }
+
+  /* Primary Action Buttons (EvalBricks 4-Color Scheme) */
+  .btn-record {
+    background: var(--eb-brick);
+    color: #ffffff;
+  }
+
+  .btn-record:hover:not(:disabled) {
+    background: var(--eb-brick-hover);
   }
 
   .btn-stop {
-    background: var(--success-color);
+    background: var(--eb-emerald);
     color: #ffffff;
   }
 
+  .btn-stop:hover:not(:disabled) {
+    background: var(--eb-emerald-hover);
+  }
+
   .btn-process {
-    background: var(--info-color);
+    background: var(--eb-amber);
+    color: #0f172a;
+  }
+
+  .btn-process:hover:not(:disabled) {
+    background: var(--eb-amber-hover);
     color: #ffffff;
   }
 
   .btn-save {
-    background: var(--primary-color);
+    background: var(--eb-cobalt);
     color: #ffffff;
+  }
+
+  .btn-save:hover:not(:disabled) {
+    background: var(--eb-cobalt-hover);
   }
 
   .btn-save-processed {
@@ -5633,9 +5725,9 @@ SOCCER_INTERFACE_HTML = """<!DOCTYPE html>
   }
 
   .score-badge {
-    background: rgba(37, 99, 235, 0.2);
-    color: #93c5fd;
-    border: 1px solid rgba(59, 130, 246, 0.35);
+    background: rgba(16, 185, 129, 0.16);
+    color: #6ee7b7;
+    border: 1px solid rgba(52, 211, 153, 0.4);
     padding: 2px 6px;
     border-radius: 4px;
     font-size: 11px;
@@ -5647,51 +5739,51 @@ SOCCER_INTERFACE_HTML = """<!DOCTYPE html>
 <body> 
 """ + SHARED_NAV + """
 """ + SESSION_TOP_BAR_HTML + """
-<div class="container"> 
-    <h1 style="text-align:center;">Voice Recorder Logger</h1> 
-    <p style="text-align:center; color:#666;">Click "Start Recording" to open your mic, and "Stop & Process" to transcribe.</p> 
-    <div class="btn-group"> 
-        <button id="start-btn" class="btn-record">Start Recording</button> 
-        <button id="stop-btn" class="btn-stop" disabled>Stop & Process</button> 
-    </div> 
-    <div class="btn-group" style="border-top: 1px solid #eee; padding-top: 20px;"> 
-        <button id="process-btn" class="btn-process" {% if not has_raw %}disabled{% endif %}>Split & Process Rows</button> 
-        <button id="export-btn" class="btn-save" {% if not has_raw %}disabled{% endif %}>Export Raw CSV</button> 
+<div class="container">
+    <h1 style="text-align:center; color:#ffffff;">Voice Recorder Logger</h1>
+    <p style="text-align:center; color:var(--text-muted, #94a3b8);">Click "Start Recording" to open your mic, and "Stop & Process" to transcribe.</p>
+    <div class="btn-group">
+        <button id="start-btn" class="btn-record">Start Recording</button>
+        <button id="stop-btn" class="btn-stop" disabled>Stop & Process</button>
+    </div>
+    <div class="btn-group" style="border-top: 1px solid var(--border-subtle, rgba(148, 163, 184, 0.18)); padding-top: 20px;">
+        <button id="process-btn" class="btn-process" {% if not has_raw %}disabled{% endif %}>Split & Process Rows</button>
+        <button id="export-btn" class="btn-save" {% if not has_raw %}disabled{% endif %}>Export Raw CSV</button>
         <!-- Testing Modes -->
         <!--<button id="export-processed-btn" class="btn-save-processed" {% if not has_processed %}disabled{% endif %}>Export Processed CSV</button> -->
-    </div> 
-    <div id="status">Status: Idle</div> 
-    <div class="flex-container"> 
-        <div class="history-container"> 
-            <h3>Raw Transcripts:</h3> 
-            <ul id="history-list" class="history-list"> 
-                {% if has_raw %} 
-                    {% for row in raw_records %} 
-                        <li class="history-item"><span class="timestamp">[{{ row.Timestamp }}]</span> <span class="transcript-text">{{ row.Transcript }}</span></li> 
-                    {% endfor %} 
-                {% else %} 
-                    <li class="history-item" id="empty-state" style="color: #aaa; text-align:center; display:block;">No raw records yet.</li> 
-                {% endif %} 
-            </ul> 
-        </div> 
-        <div class="history-container"> 
-            <h3>Processed Lines:</h3> 
-            <ul id="processed-list" class="history-list"> 
-                {% if has_processed %} 
-                    {% for row in processed_records %} 
+    </div>
+    <div id="status">Status: Idle</div>
+    <div class="flex-container">
+        <div class="history-container">
+            <h3 style="color: #fdba74;">Raw Transcripts:</h3>
+            <ul id="history-list" class="history-list" style="border-left: 3px solid var(--eb-brick, #ea580c);">
+                {% if has_raw %}
+                    {% for row in raw_records %}
+                        <li class="history-item"><span class="timestamp">[{{ row.Timestamp }}]</span> <span class="transcript-text">{{ row.Transcript }}</span></li>
+                    {% endfor %}
+                {% else %}
+                    <li class="history-item" id="empty-state" style="color: var(--text-muted, #94a3b8); text-align:center; display:block;">No raw records yet.</li>
+                {% endif %}
+            </ul>
+        </div>
+        <div class="history-container">
+            <h3 style="color: #6ee7b7;">Processed Lines:</h3>
+            <ul id="processed-list" class="history-list" style="border-left: 3px solid var(--eb-emerald, #10b981);">
+                {% if has_processed %}
+                    {% for row in processed_records %}
                         <li class="history-item">
-                            <span class="timestamp">[{{ row.Timestamp }}]</span> 
+                            <span class="timestamp">[{{ row.Timestamp }}]</span>
                             <span class="transcript-text">{{ row.Transcript }}</span>
                             <span class="score-badge">Score: {{ row.Score }}</span>
-                        </li> 
-                    {% endfor %} 
-                {% else %} 
-                    <li class="history-item" id="empty-processed" style="color: #aaa; text-align:center; display:block;">No split data yet.</li> 
-                {% endif %} 
-            </ul> 
-        </div> 
-    </div> 
-</div> 
+                        </li>
+                    {% endfor %}
+                {% else %}
+                    <li class="history-item" id="empty-processed" style="color: var(--text-muted, #94a3b8); text-align:center; display:block;">No split data yet.</li>
+                {% endif %}
+            </ul>
+        </div>
+    </div>
+</div>
 <script> 
 let mediaRecorder; 
 let audioChunks = []; 
@@ -5898,7 +5990,21 @@ UPLOAD_PAGE_HTML = """<!DOCTYPE html>
   :root {
     --primary-color: #2563eb;
     --primary-hover: #1d4ed8;
+    --success-color: #16a34a;
     --danger-color: #dc2626;
+    --info-color: #0284c7;
+    --purple-color: #7c3aed;
+
+    /* EvalBricks 4-Color Palette */
+    --eb-brick: #ea580c;
+    --eb-brick-hover: #c2410c;
+    --eb-cobalt: #2563eb;
+    --eb-cobalt-hover: #1d4ed8;
+    --eb-amber: #f59e0b;
+    --eb-amber-hover: #d97706;
+    --eb-emerald: #10b981;
+    --eb-emerald-hover: #059669;
+
     --dark-bg: #0b1120;
     --card-bg: #111827;
     --surface-muted: #1e293b;
@@ -5907,14 +6013,13 @@ UPLOAD_PAGE_HTML = """<!DOCTYPE html>
     --text-muted: #94a3b8;
   }
 
-  .page-title {
-    color: #ffffff;
-  }
-
+  h1, h2, h3, h4,
+  .page-title,
   .section-heading,
   .history-container h2,
   .history-container h3,
   .history-container h4 {
+    margin-top: 0;
     color: #ffffff;
   }
 
@@ -5928,11 +6033,21 @@ UPLOAD_PAGE_HTML = """<!DOCTYPE html>
     margin-bottom: 20px;
     max-height: 250px;
     overflow-y: auto;
+    text-align: left;
+  }
+
+  .data-block.block-brick {
+    border-left: 3px solid var(--eb-brick);
+  }
+
+  .data-block.block-emerald {
+    border-left: 3px solid var(--eb-emerald);
   }
 
   .upload-block {
     background: rgba(37, 99, 235, 0.08);
     border: 1px solid rgba(59, 130, 246, 0.35);
+    border-left: 3px solid var(--eb-cobalt);
   }
 
   .upload-flex-grid {
@@ -5963,13 +6078,6 @@ UPLOAD_PAGE_HTML = """<!DOCTYPE html>
     align-items: center;
   }
 
-  /* Ignored or commented out:
-  .upload-zone.override {
-    border-color: var(--danger-color);
-    background: #fff5f5;
-  }
-  */
-
   .upload-zone input[type="file"] {
     margin: 15px 0;
     width: 100%;
@@ -5978,12 +6086,21 @@ UPLOAD_PAGE_HTML = """<!DOCTYPE html>
 
   .upload-zone button {
     width: 100%;
-    background: var(--primary-color);
+    background: var(--eb-cobalt);
     color: #ffffff;
   }
 
   .upload-zone button:hover {
-    background: var(--primary-hover);
+    background: var(--eb-cobalt-hover);
+  }
+
+  .upload-zone button.btn-upload-emerald {
+    background: var(--eb-emerald);
+    color: #ffffff;
+  }
+
+  .upload-zone button.btn-upload-emerald:hover {
+    background: var(--eb-emerald-hover);
   }
 
   .badge-alert {
@@ -6000,59 +6117,59 @@ UPLOAD_PAGE_HTML = """<!DOCTYPE html>
 <body> 
 """ + SHARED_NAV + """
 """ + SESSION_TOP_BAR_HTML + """
-<div class="container"> 
-    <h2>Data Upload Manager</h2> 
-    <p style="color:#666;">Manage your imported spreadsheet files separately alongside your captured active voice logs.</p> 
-    
-    <h3 style="color: #0d47a1;">Active Uploaded Positions Spreadsheet Data</h3> 
-    <div class="upload-block table-wrap"> 
-        {% if uploaded_data_table %} 
-            {{ uploaded_data_table|safe }} 
-        {% else %} 
-            <span style="color:#666; font-style: italic;">No uploaded spreadsheet records currently loaded.</span> 
-        {% endif %} 
-    </div> 
-    
-    <h3>Voice Stream Snapshot (Raw)</h3> 
-    <div class="data-block table-wrap"> 
-        {% if raw_data_table %} 
-            {{ raw_data_table|safe }} 
-        {% else %} 
-            <span style="color:#999;">No raw recording logs currently loaded.</span> 
-        {% endif %} 
-    </div> 
-    
-    <h3>Voice Stream Snapshot (Processed & Exploded) {% if was_overridden %}<span class="badge-alert">Testing Override Active</span>{% endif %}</h3> 
-    <div class="data-block table-wrap" {% if was_overridden %}style="border-left: 4px solid var(--danger-color);"{% endif %}> 
-        {% if processed_data_table %} 
-            {{ processed_data_table|safe }} 
-        {% else %} 
-            <span style="color:#999;">No processed/split comment structures currently loaded.</span> 
-        {% endif %} 
-    </div> 
-    
-    <div class="upload-flex-grid"> 
-        <div class="upload-zone"> 
-            <form action="/upload-manager/submit-file" method="POST" enctype="multipart/form-data"> 
-                <label style="font-weight:bold; display:block; color:#0d47a1;">Ideal Skills and Traits</label>
-                <span style="font-size: 11px; color: #7f8c8d; display:block;">Create positions and what type of player should fill them</span> 
-                <span style="font-size: 11px; color: #7f8c8d; display:block;">csv file with 'Position' and 'Description' as columns</span> 
-                <input type="file" name="uploaded_csv" accept=".csv" required> 
-                <button type="submit" style="background: var(--success-color); color:white;">Upload Position Descriptions</button> 
-            </form> 
-        </div> 
+<div class="container">
+    <h2>Data Upload Manager</h2>
+    <p style="color: var(--text-muted, #94a3b8);">Manage your imported spreadsheet files separately alongside your captured active voice logs.</p>
+
+    <h3 style="color: #93c5fd;">Active Uploaded Positions Spreadsheet Data</h3>
+    <div class="upload-block table-wrap">
+        {% if uploaded_data_table %}
+            {{ uploaded_data_table|safe }}
+        {% else %}
+            <span style="color: var(--text-muted, #94a3b8); font-style: italic;">No uploaded spreadsheet records currently loaded.</span>
+        {% endif %}
+    </div>
+
+    <h3 style="color: #fdba74;">Voice Stream Snapshot (Raw)</h3>
+    <div class="data-block block-brick table-wrap">
+        {% if raw_data_table %}
+            {{ raw_data_table|safe }}
+        {% else %}
+            <span style="color: var(--text-muted, #94a3b8);">No raw recording logs currently loaded.</span>
+        {% endif %}
+    </div>
+
+    <h3 style="color: #6ee7b7;">Voice Stream Snapshot (Processed & Exploded) {% if was_overridden %}<span class="badge-alert">Testing Override Active</span>{% endif %}</h3>
+    <div class="data-block block-emerald table-wrap" {% if was_overridden %}style="border-left: 4px solid var(--danger-color);"{% endif %}>
+        {% if processed_data_table %}
+            {{ processed_data_table|safe }}
+        {% else %}
+            <span style="color: var(--text-muted, #94a3b8);">No processed/split comment structures currently loaded.</span>
+        {% endif %}
+    </div>
+
+    <div class="upload-flex-grid">
+        <div class="upload-zone">
+            <form action="/upload-manager/submit-file" method="POST" enctype="multipart/form-data">
+                <label style="font-weight:bold; display:block; color: #fcd34d;">Ideal Skills and Traits</label>
+                <span style="font-size: 11px; color: var(--text-muted, #94a3b8); display:block;">Create positions and what type of player should fill them</span>
+                <span style="font-size: 11px; color: var(--text-muted, #94a3b8); display:block;">csv file with 'Position' and 'Description' as columns</span>
+                <input type="file" name="uploaded_csv" accept=".csv" required>
+                <button type="submit" class="btn-upload-emerald">Upload Position Descriptions</button>
+            </form>
+        </div>
         <!-- TESTING MODE -->
-        <!-- <div class="upload-zone override"> 
-            <form action="/upload-manager/override-processed" method="POST" enctype="multipart/form-data"> 
-                <label style="font-weight:bold; display:block; color:#c0392b;">Sandbox Testing Mock</label> 
-                <span style="font-size: 11px; color: #7f8c8d; display:block;">Forces override of Processed & Exploded frame</span> 
-                <span style="font-size: 11px; color: #7f8c8d; display:block;">Create csv file with 'Timestamp', 'Transcript', and 'Score'</span> 
-                <input type="file" name="mock_processed_csv" accept=".csv" required> 
-                <button type="submit" style="background: var(--danger-color); color:white;">Inject Test Override</button> 
-            </form> 
+        <!-- <div class="upload-zone override">
+            <form action="/upload-manager/override-processed" method="POST" enctype="multipart/form-data">
+                <label style="font-weight:bold; display:block; color:#fca5a5;">Sandbox Testing Mock</label>
+                <span style="font-size: 11px; color: var(--text-muted, #94a3b8); display:block;">Forces override of Processed & Exploded frame</span>
+                <span style="font-size: 11px; color: var(--text-muted, #94a3b8); display:block;">Create csv file with 'Timestamp', 'Transcript', and 'Score'</span>
+                <input type="file" name="mock_processed_csv" accept=".csv" required>
+                <button type="submit" style="background: var(--danger-color); color:white;">Inject Test Override</button>
+            </form>
         </div> -->
-    </div> 
-</div> 
+    </div>
+</div>
 </body> 
 </html>"""
 
@@ -6069,6 +6186,17 @@ LINEUP_PAGE_HTML = """<!DOCTYPE html>
     --primary-hover: #1d4ed8;
     --success-color: #16a34a;
     --danger-color: #dc2626;
+
+    /* EvalBricks 4-Color Palette */
+    --eb-brick: #ea580c;
+    --eb-brick-hover: #c2410c;
+    --eb-cobalt: #2563eb;
+    --eb-cobalt-hover: #1d4ed8;
+    --eb-amber: #f59e0b;
+    --eb-amber-hover: #d97706;
+    --eb-emerald: #10b981;
+    --eb-emerald-hover: #059669;
+
     --dark-bg: #0b1120;
     --card-bg: #111827;
     --surface-elevated: #1e293b;
@@ -6077,10 +6205,15 @@ LINEUP_PAGE_HTML = """<!DOCTYPE html>
     --text-muted: #94a3b8;
   }
 
+  h1, h2, h3, h4 {
+    margin-top: 0;
+    color: #ffffff;
+  }
+
   .placeholder-box {
-    border: 2px dashed rgba(251, 191, 36, 0.45);
-    background: rgba(245, 158, 11, 0.08);
-    color: #fde68a;
+    border: 2px dashed rgba(245, 158, 11, 0.5);
+    background: rgba(245, 158, 11, 0.1);
+    color: #fcd34d;
     padding: 20px;
     border-radius: 8px;
     text-align: center;
@@ -6097,34 +6230,43 @@ LINEUP_PAGE_HTML = """<!DOCTYPE html>
   .btn-format {
     background: var(--surface-elevated);
     color: #93c5fd;
-    border: 2px solid rgba(59, 130, 246, 0.45);
+    border: 2px solid rgba(37, 99, 235, 0.45);
     padding: 10px 20px;
     flex: 1;
     max-width: 150px;
     cursor: pointer;
     border-radius: 8px;
     font-weight: 600;
+    transition: all 0.2s ease;
   }
 
   .btn-format:hover {
-    border-color: var(--primary-color);
+    border-color: var(--eb-cobalt);
     color: #ffffff;
   }
 
   .btn-format.active {
-    background: var(--primary-color);
-    border-color: var(--primary-color);
+    background: var(--eb-cobalt);
+    border-color: var(--eb-cobalt);
     color: #ffffff;
   }
 
   .btn-execute {
-    background: var(--success-color);
+    background: var(--eb-emerald);
     color: #ffffff;
   }
 
+  .btn-execute:hover:not(:disabled) {
+    background: var(--eb-emerald-hover);
+  }
+
   .btn-clear-frame {
-    background: var(--danger-color);
+    background: var(--eb-brick);
     color: #ffffff;
+  }
+
+  .btn-clear-frame:hover:not(:disabled) {
+    background: var(--eb-brick-hover);
   }
 
   .llm-response-box {
@@ -6151,13 +6293,15 @@ LINEUP_PAGE_HTML = """<!DOCTYPE html>
     display: none;
     text-align: center;
     font-weight: bold;
-    color: var(--text-muted);
+    color: #fcd34d;
     margin: 20px 0;
   }
 
   .tactical-container {
+    --board-accent: var(--eb-cobalt);
     background-color: var(--card-bg);
     border: 1px solid var(--border-subtle);
+    border-top: 4px solid var(--board-accent);
     color: #ffffff;
     font-family: Arial, sans-serif;
     text-align: center;
@@ -6165,6 +6309,18 @@ LINEUP_PAGE_HTML = """<!DOCTYPE html>
     border-radius: 8px;
     display: inline-block;
     max-width: 100%;
+  }
+
+  .tactical-container.board-emerald {
+    --board-accent: var(--eb-emerald);
+  }
+
+  .tactical-container.board-amber {
+    --board-accent: var(--eb-amber);
+  }
+
+  .tactical-container.board-brick {
+    --board-accent: var(--eb-brick);
   }
 
   .tactical-hint {
@@ -6182,10 +6338,10 @@ LINEUP_PAGE_HTML = """<!DOCTYPE html>
 <body> 
 """ + SHARED_NAV + """
 """ + SESSION_TOP_BAR_HTML + """
-<div class="container"> 
-    <h2>Line Up Builder Workspace</h2> 
-    <p style="color:#666; text-align: center;">Select a configuration grid below to evaluate tactical alignment blueprints via Mistral AI.</p> 
-    
+<div class="container">
+    <h2>Line Up Builder Workspace</h2>
+    <p style="color: var(--text-muted, #94a3b8); text-align: center;">Select a configuration grid below to evaluate tactical alignment blueprints via Mistral AI.</p>
+
     <h3>1. Select Sport</h3>
     <div class="format-selector sport-selector">
         <button type="button" id="btn-soccer" class="btn-format {% if selected_sport == 'soccer' or not selected_sport %}active{% endif %}" onclick="selectSport(this, 'soccer')">Soccer</button>
@@ -6194,13 +6350,13 @@ LINEUP_PAGE_HTML = """<!DOCTYPE html>
     </div>
 
     <div id="matrix-format-container"></div>
-    
+
     <!-- Interactive Tactical Boards Container -->
     <div id="tactical-boards-stage">
         <!-- Interactive Soccer Formation Board -->
         <div id="soccer-pitch-wrapper" class="board-wrapper" style="display: block;">
-            <div class="tactical-container">
-                <h3 style="margin-top: 0;color: #ffffff;">Interactive Soccer Formation Board (<span id="active-soccer-format-label">7v7</span>)</h3>
+            <div class="tactical-container board-emerald">
+                <h3 style="margin-top: 0; color: #6ee7b7;">Interactive Soccer Formation Board (<span id="active-soccer-format-label">7v7</span>)</h3>
                 <p class="tactical-hint">Click and drag any player position. Labels update dynamically based on field zones!</p>
                 <canvas id="soccerPitchCanvas" width="400" height="617" style="background-color: #2d6a30; border: 3px solid white; box-shadow: 0px 4px 15px rgba(0,0,0,0.5); cursor: pointer; touch-action: none; max-width: 100%;"></canvas>
             </div>
@@ -6208,8 +6364,8 @@ LINEUP_PAGE_HTML = """<!DOCTYPE html>
 
         <!-- Interactive Volleyball Court Board -->
         <div id="volleyball-court-wrapper" class="board-wrapper">
-            <div class="tactical-container">
-                <h3 style="margin-top: 0;color: #ffffff;">Interactive Volleyball Court Board (<span id="active-volleyball-format-label">6x6</span>)</h3>
+            <div class="tactical-container board-amber">
+                <h3 style="margin-top: 0; color: #fcd34d;">Interactive Volleyball Court Board (<span id="active-volleyball-format-label">6x6</span>)</h3>
                 <p class="tactical-hint">Click and drag any player across the 6 bottom-half court zones. Labels update dynamically by zone/side!</p>
                 <canvas id="volleyballCourtCanvas" width="400" height="667" style="background-color: #c88a4b; border: 3px solid white; box-shadow: 0px 4px 15px rgba(0,0,0,0.5); cursor: pointer; touch-action: none; max-width: 100%;"></canvas>
             </div>
@@ -6217,17 +6373,18 @@ LINEUP_PAGE_HTML = """<!DOCTYPE html>
 
         <!-- Interactive Full-Court Basketball Board -->
         <div id="basketball-court-wrapper" class="board-wrapper">
-            <div class="tactical-container">
-                <h3 style="margin-top: 0;color: #ffffff;">Interactive Basketball Full Court Board (<span id="active-basketball-format-label">5v5</span>)</h3>
+            <div class="tactical-container board-brick">
+                <h3 style="margin-top: 0; color: #fdba74;">Interactive Basketball Full Court Board (<span id="active-basketball-format-label">5v5</span>)</h3>
                 <p class="tactical-hint">Click and drag any player anywhere across the full court. Labels update dynamically by court zone & spacing!</p>
                 <canvas id="basketballCourtCanvas" width="400" height="747" style="background-color: #c88a4b; border: 3px solid white; box-shadow: 0px 4px 15px rgba(0,0,0,0.5); cursor: pointer; touch-action: none; max-width: 100%;"></canvas>
             </div>
         </div>
     </div>
-    
+
     <div class="btn-group">
-    <button type="button" id="execute-btn" class="btn-execute" onclick="runTacticalPrompt()">Execute Blueprint Generation</button>
-    <button type="button" id="clear-btn" class="btn-clear-frame" onclick="clearBlueprintFrame()">Clear Frame</button>
+        <button type="button" id="execute-btn" class="btn-execute" onclick="runTacticalPrompt()">Execute Blueprint Generation</button>
+        <button type="button" id="clear-btn" class="btn-clear-frame" onclick="clearBlueprintFrame()">Clear Frame</button>
+    </div>
 </div>
 <div class="loader" id="loading-spinner">Building Formation and Position Descriptions...</div>
 
@@ -7281,6 +7438,17 @@ ANALYTICS_PAGE_HTML = """<!DOCTYPE html>
     --primary-color: #2563eb;
     --primary-hover: #1d4ed8;
     --danger-color: #dc2626;
+
+    /* EvalBricks 4-Color Palette */
+    --eb-brick: #ea580c;
+    --eb-brick-hover: #c2410c;
+    --eb-cobalt: #2563eb;
+    --eb-cobalt-hover: #1d4ed8;
+    --eb-amber: #f59e0b;
+    --eb-amber-hover: #d97706;
+    --eb-emerald: #10b981;
+    --eb-emerald-hover: #059669;
+
     --dark-bg: #0b1120;
     --card-bg: #111827;
     --surface-elevated: #1e293b;
@@ -7289,33 +7457,59 @@ ANALYTICS_PAGE_HTML = """<!DOCTYPE html>
     --text-muted: #94a3b8;
   }
 
+  h1, h2, h3, h4 {
+    margin-top: 0;
+    color: #ffffff;
+  }
+
   .section-box {
     background: var(--card-bg);
     color: var(--text-main);
     border: 1px solid var(--border-subtle);
-    border-radius: 8px;
-    padding: 20px;
+    border-radius: 12px;
+    padding: 24px;
     margin-bottom: 25px;
+    box-shadow: 0 10px 25px rgba(0, 0, 0, 0.3);
   }
 
   .metric-banner {
     background: var(--surface-elevated);
     color: var(--text-main);
     border: 1px solid var(--border-subtle);
+    border-top: 4px solid var(--eb-cobalt);
     padding: 20px;
-    border-radius: 8px;
+    border-radius: 10px;
     margin-bottom: 25px;
+    text-align: left;
   }
 
   .metric-banner button {
     width: 100%;
     margin-top: 10px;
-    background: var(--primary-color);
+    background: var(--eb-cobalt);
     color: #ffffff;
   }
 
   .metric-banner button:hover {
-    background: var(--primary-hover);
+    background: var(--eb-cobalt-hover);
+  }
+
+  .btn-analytics-run {
+    background: var(--eb-emerald) !important;
+    color: #ffffff !important;
+  }
+
+  .btn-analytics-run:hover {
+    background: var(--eb-emerald-hover) !important;
+  }
+
+  .btn-analytics-clear {
+    background: var(--eb-brick) !important;
+    color: #ffffff !important;
+  }
+
+  .btn-analytics-clear:hover {
+    background: var(--eb-brick-hover) !important;
   }
 
   @media (min-width: 768px) {
@@ -7332,12 +7526,12 @@ ANALYTICS_PAGE_HTML = """<!DOCTYPE html>
   }
 
   .badge-alert {
-    background: var(--danger-color);
+    background: var(--eb-brick);
     color: #ffffff;
-    padding: 2px 5px;
+    padding: 2px 6px;
     font-size: 10px;
     font-weight: bold;
-    border-radius: 3px;
+    border-radius: 4px;
   }
 </style>
 <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
@@ -7346,138 +7540,151 @@ ANALYTICS_PAGE_HTML = """<!DOCTYPE html>
 <body> 
 """ + SHARED_NAV + """
 """ + SESSION_TOP_BAR_HTML + """
-<div class="container"> 
-    <h2>Analytics & Unified Data Reporting</h2> 
-    
-    <div class="metric-banner"> 
-        <div> 
-            <strong>Player-to-Position Evaluation System</strong> 
-            <p style="margin:5px 0 0 0; font-size:12px; color:#666;">Calculate Matching and Metrics.</p> 
-        </div> 
-        <div class="btn-group" style="margin: 0;"> 
-            <form action="/analytics/compute-metrics" method="POST" style="display:inline-block; margin:0;"> 
-                <button type="submit" style="background: #2e7d32; color:white;">Initiate Analytics Processing</button> 
-            </form> 
-            <form action="/analytics/clear-metrics" method="POST" style="display:inline-block; margin:0;"> 
-                <button type="submit" style="background: var(--danger-color); color:white;">Clear Frame</button> 
-            </form> 
-        </div> 
-    </div> 
-    
+<div class="container">
+    <h2>Analytics & Unified Data Reporting</h2>
+
+    <div class="metric-banner">
+        <div>
+            <strong style="color: #ffffff;">Player-to-Position Evaluation System</strong>
+            <p style="margin:5px 0 0 0; font-size:12px; color: var(--text-muted, #94a3b8);">Calculate Matching and Metrics.</p>
+        </div>
+        <div class="btn-group" style="margin: 0;">
+            <form action="/analytics/compute-metrics" method="POST" style="display:inline-block; margin:0;">
+                <button type="submit" class="btn-analytics-run">Initiate Analytics Processing</button>
+            </form>
+            <form action="/analytics/clear-metrics" method="POST" style="display:inline-block; margin:0;">
+                <button type="submit" class="btn-analytics-clear">Clear Frame</button>
+            </form>
+        </div>
+    </div>
+
     {% if position_rankings_json %}
     <script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js"></script>
-    
-    <div class="section-box" style="border-left: 4px solid #10b981; background: #ffffff; border-radius: 12px; padding: 24px; box-shadow: 0 4px 16px rgba(0,0,0,0.05);">
+
+    <div class="section-box" style="border-left: 4px solid var(--eb-emerald, #10b981); background: var(--card-bg, #111827); border-radius: 12px; padding: 24px; box-shadow: 0 10px 25px rgba(0,0,0,0.35); text-align: left;">
         <!-- Header & Slide Controls -->
         <div style="display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 18px;">
             <div>
-                <h3 style="color: #0f172a; margin: 0; font-size: 1.35rem;">🎯 Position Fit Intelligence Deck</h3>
-                <p style="color: #64748b; margin: 4px 0 0 0; font-size: 0.9rem;">Sorted by Confidence Score per position • Filter candidates or export position slides</p>
+                <h3 style="color: #ffffff; margin: 0; font-size: 1.35rem;">🎯 Position Fit Intelligence Deck</h3>
+                <p style="color: var(--text-muted, #94a3b8); margin: 4px 0 0 0; font-size: 0.9rem;">Sorted by Confidence Score per position • Filter candidates or export position slides</p>
             </div>
             <div style="display: flex; gap: 8px; align-items: center;">
-                <button onclick="prevSlide()" style="padding: 8px 14px; border-radius: 8px; border: 1px solid #cbd5e1; background: #f8fafc; cursor: pointer; font-weight: 600;">◀ Prev</button>
-                <span id="slide-counter" style="font-size: 0.9rem; font-weight: 600; color: #334155; min-width: 70px; text-align: center;">1 / 1</span>
-                <button onclick="nextSlide()" style="padding: 8px 14px; border-radius: 8px; border: 1px solid #cbd5e1; background: #f8fafc; cursor: pointer; font-weight: 600;">Next ▶</button>
-                <button onclick="exportCurrentSlide()" style="padding: 8px 16px; border-radius: 8px; border: none; background: #10b981; color: white; cursor: pointer; font-weight: 600;">📸 Export Position Slide</button>
+                <button onclick="prevSlide()" style="padding: 8px 14px; border-radius: 8px; border: 1px solid rgba(148, 163, 184, 0.25); background: var(--surface-elevated, #1e293b); color: #f8fafc; cursor: pointer; font-weight: 600;">◀ Prev</button>
+                <span id="slide-counter" style="font-size: 0.9rem; font-weight: 600; color: #e2e8f0; min-width: 70px; text-align: center;">1 / 1</span>
+                <button onclick="nextSlide()" style="padding: 8px 14px; border-radius: 8px; border: 1px solid rgba(148, 163, 184, 0.25); background: var(--surface-elevated, #1e293b); color: #f8fafc; cursor: pointer; font-weight: 600;">Next ▶</button>
+                <button onclick="exportCurrentSlide()" style="padding: 8px 16px; border-radius: 8px; border: none; background: var(--eb-emerald, #10b981); color: #ffffff; cursor: pointer; font-weight: 600;">📸 Export Position Slide</button>
             </div>
         </div>
-    
+
         <!-- Position Pill Selector -->
         <div id="position-pills" style="display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 18px;"></div>
-    
+
         <!-- Filter Bar -->
-        <div style="display: flex; flex-wrap: wrap; gap: 14px; align-items: center; background: #f8fafc; padding: 12px 16px; border-radius: 10px; margin-bottom: 20px; border: 1px solid #e2e8f0;">
+        <div style="display: flex; flex-wrap: wrap; gap: 14px; align-items: center; background: var(--surface-elevated, #1e293b); padding: 12px 16px; border-radius: 10px; margin-bottom: 20px; border: 1px solid rgba(148, 163, 184, 0.18);">
             <input type="text" id="player-search" placeholder="🔍 Filter by Player (e.g., Player 20)..." oninput="renderSlide()"
-                   style="flex: 1; min-width: 200px; padding: 8px 12px; border-radius: 8px; border: 1px solid #cbd5e1; font-size: 0.92rem;">
-            
+                   style="flex: 1; min-width: 200px; padding: 8px 12px; border-radius: 8px; border: 1px solid rgba(148, 163, 184, 0.28); background: #0f172a; color: #f8fafc; font-size: 0.92rem;">
+
             <div style="display: flex; align-items: center; gap: 10px;">
-                <label for="min-score-slider" style="font-size: 0.9rem; font-weight: 600; color: #334155;">Min Confidence:</label>
+                <label for="min-score-slider" style="font-size: 0.9rem; font-weight: 600; color: #e2e8f0;">Min Confidence:</label>
                 <input type="range" id="min-score-slider" min="0.50" max="0.90" step="0.01" value="0.65" oninput="updateScoreLabel(); renderSlide();">
-                <span id="min-score-val" style="font-weight: 700; color: #0f766e; min-width: 45px;">0.65</span>
+                <span id="min-score-val" style="font-weight: 700; color: #6ee7b7; min-width: 45px;">0.65</span>
             </div>
-    
-            <label style="font-size: 0.9rem; color: #334155; display: flex; align-items: center; gap: 6px; cursor: pointer;">
+
+            <label style="font-size: 0.9rem; color: #fcd34d; display: flex; align-items: center; gap: 6px; cursor: pointer;">
                 <input type="checkbox" id="top-n-toggle" onchange="renderSlide()"> Top 10 Only
             </label>
         </div>
-    
+
         <!-- Exportable Position Slide Canvas -->
-        <div id="position-slide-card" style="background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%); color: #f8fafc; border-radius: 14px; padding: 28px; box-shadow: 0 10px 25px rgba(15, 23, 42, 0.15);">
+        <div id="position-slide-card" style="background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%); color: #f8fafc; border: 1px solid rgba(148, 163, 184, 0.2); border-radius: 14px; padding: 28px; box-shadow: 0 10px 25px rgba(0, 0, 0, 0.35);">
             <div style="display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 1px solid rgba(255,255,255,0.12); padding-bottom: 16px; margin-bottom: 20px;">
                 <div>
-                    <span style="text-transform: uppercase; letter-spacing: 1.5px; font-size: 0.75rem; color: #38bdf8; font-weight: 700;">Position Depth Chart</span>
+                    <span style="text-transform: uppercase; letter-spacing: 1.5px; font-size: 0.75rem; color: #93c5fd; font-weight: 700;">Position Depth Chart</span>
                     <h2 id="slide-position-title" style="margin: 4px 0 0 0; font-size: 1.65rem; color: #ffffff;">Position Name</h2>
                 </div>
                 <div style="text-align: right;">
-                    <span id="slide-candidate-count" style="background: rgba(56, 189, 248, 0.15); color: #38bdf8; padding: 6px 12px; border-radius: 20px; font-size: 0.85rem; font-weight: 600;">0 Candidates</span>
+                    <span id="slide-candidate-count" style="background: rgba(37, 99, 235, 0.22); color: #93c5fd; border: 1px solid rgba(96, 165, 250, 0.4); padding: 6px 12px; border-radius: 20px; font-size: 0.85rem; font-weight: 600;">0 Candidates</span>
                 </div>
             </div>
-    
+
             <!-- Ranked Candidate Bars -->
             <div id="slide-rankings-list" style="display: flex; flex-direction: column; gap: 10px; max-height: 540px; overflow-y: auto; padding-right: 6px;"></div>
         </div>
     </div>
-    
+
     <script>
         const positionRankings = {{ position_rankings_json|safe }};
         const positions = Object.keys(positionRankings);
         let currentSlideIdx = 0;
-    
+
         function updateScoreLabel() {
             document.getElementById('min-score-val').textContent = parseFloat(document.getElementById('min-score-slider').value).toFixed(2);
         }
-    
+
         function renderPills() {
             const pillContainer = document.getElementById('position-pills');
+            if (!pillContainer) return;
             pillContainer.innerHTML = '';
             positions.forEach((pos, idx) => {
                 const btn = document.createElement('button');
+                btn.type = 'button';
                 btn.textContent = pos;
                 const isActive = idx === currentSlideIdx;
                 btn.style.cssText = `
-                    padding: 6px 14px; border-radius: 20px; font-size: 0.85rem; font-weight: 600; cursor: pointer; transition: all 0.15s;
-                    border: 1px solid ${isActive ? '#0f172a' : '#cbd5e1'};
-                    background: ${isActive ? '#0f172a' : '#ffffff'};
-                    color: ${isActive ? '#ffffff' : '#334155'};
+                    padding: 6px 14px;
+                    border-radius: 20px;
+                    font-size: 0.85rem;
+                    font-weight: 600;
+                    cursor: pointer;
+                    transition: all 0.15s;
+                    flex: 0 0 auto;
+                    min-width: auto;
+                    border: 1px solid ${isActive ? 'var(--eb-cobalt, #2563eb)' : 'rgba(148, 163, 184, 0.28)'};
+                    background: ${isActive ? 'var(--eb-cobalt, #2563eb)' : 'var(--surface-elevated, #1e293b)'};
+                    color: ${isActive ? '#ffffff' : '#93c5fd'};
                 `;
-                btn.onclick = () => { currentSlideIdx = idx; renderPills(); renderSlide(); };
+                btn.onclick = () => {
+                    currentSlideIdx = idx;
+                    renderPills();
+                    renderSlide();
+                };
                 pillContainer.appendChild(btn);
             });
         }
-    
+
         function renderSlide() {
             if (!positions.length) return;
             const pos = positions[currentSlideIdx];
             const query = document.getElementById('player-search').value.trim().toLowerCase();
             const minScore = parseFloat(document.getElementById('min-score-slider').value);
             const topOnly = document.getElementById('top-n-toggle').checked;
-    
+
             document.getElementById('slide-position-title').textContent = pos;
             document.getElementById('slide-counter').textContent = `${currentSlideIdx + 1} / ${positions.length}`;
-    
+
             // Ensure sorted descending by confidence score
             let candidates = [...positionRankings[pos]].sort((a, b) => b.score - a.score);
-    
+
             // Apply filters
             candidates = candidates.filter(c =>
                 c.score >= minScore &&
                 (!query || c.player.toLowerCase().includes(query))
             );
             if (topOnly) candidates = candidates.slice(0, 10);
-    
+
             document.getElementById('slide-candidate-count').textContent = `${candidates.length} Matching Players`;
-    
+
             const listEl = document.getElementById('slide-rankings-list');
             listEl.innerHTML = '';
-    
+
             if (!candidates.length) {
                 listEl.innerHTML = `<div style="text-align:center; padding: 32px; color: #94a3b8;">No players match the current filter threshold.</div>`;
                 return;
             }
-    
+
             candidates.forEach((item, rankIdx) => {
                 const pct = Math.min(100, Math.max(0, (item.score * 100))).toFixed(1);
-                const tierColor = item.score >= 0.80 ? '#10b981' : (item.score >= 0.75 ? '#38bdf8' : '#94a3b8');
+                const tierColor = item.score >= 0.80 ? '#10b981' : (item.score >= 0.75 ? '#38bdf8' : '#f59e0b');
                 const row = document.createElement('div');
                 row.style.cssText = `
                     display: grid; grid-template-columns: 42px 160px 1fr 75px; align-items: center; gap: 12px;
@@ -7495,19 +7702,19 @@ ANALYTICS_PAGE_HTML = """<!DOCTYPE html>
                 listEl.appendChild(row);
             });
         }
-    
+
         function prevSlide() {
             currentSlideIdx = (currentSlideIdx - 1 + positions.length) % positions.length;
             renderPills();
             renderSlide();
         }
-    
+
         function nextSlide() {
             currentSlideIdx = (currentSlideIdx + 1) % positions.length;
             renderPills();
             renderSlide();
         }
-    
+
         function exportCurrentSlide() {
             const card = document.getElementById('position-slide-card');
             const posName = positions[currentSlideIdx].replace(/[^a-z0-9]/gi, '_').toLowerCase();
@@ -7518,11 +7725,12 @@ ANALYTICS_PAGE_HTML = """<!DOCTYPE html>
                 link.click();
             });
         }
-    
+
         renderPills();
         renderSlide();
     </script>
     {% endif %}
+
         
     {% if barchart_data_json %} 
     <div class="section-box" style="border-left: 4px solid #17a2b8;"> 
