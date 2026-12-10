@@ -5988,26 +5988,40 @@ UPLOAD_PAGE_HTML = """<!DOCTYPE html>
 <!-- ignore this style if TEST Mode -->
 <style>
   :root {
-    --primary-color: #2563eb;
-    --primary-hover: #1d4ed8;
-    --success-color: #16a34a;
-    --danger-color: #dc2626;
-    --info-color: #0284c7;
-    --purple-color: #7c3aed;
-
-    /* EvalBricks 4-Color Palette */
+    /* Core 4 EvalBricks Accent Colors & Shades */
     --eb-brick: #ea580c;
     --eb-brick-hover: #c2410c;
+    --eb-brick-deep: #9a3412;
+    --eb-brick-soft: rgba(234, 88, 12, 0.16);
+    --eb-brick-tint: #fdba74;
+
     --eb-cobalt: #2563eb;
     --eb-cobalt-hover: #1d4ed8;
+    --eb-cobalt-deep: #1e40af;
+    --eb-cobalt-soft: rgba(37, 99, 235, 0.18);
+    --eb-cobalt-tint: #93c5fd;
+
     --eb-amber: #f59e0b;
     --eb-amber-hover: #d97706;
+    --eb-amber-deep: #b45309;
+    --eb-amber-soft: rgba(245, 158, 11, 0.16);
+    --eb-amber-tint: #fcd34d;
+
     --eb-emerald: #10b981;
     --eb-emerald-hover: #059669;
+    --eb-emerald-deep: #047857;
+    --eb-emerald-soft: rgba(16, 185, 129, 0.16);
+    --eb-emerald-tint: #6ee7b7;
 
+    /* Aliases mapped to the 4 core accents */
+    --primary-color: var(--eb-cobalt);
+    --primary-hover: var(--eb-cobalt-hover);
+    --danger-color: var(--eb-brick);
+
+    /* Dark Slate Surfaces & Text Neutrals */
     --dark-bg: #0b1120;
     --card-bg: #111827;
-    --surface-muted: #1e293b;
+    --surface-elevated: #1e293b;
     --border-subtle: rgba(148, 163, 184, 0.18);
     --text-main: #f8fafc;
     --text-muted: #94a3b8;
