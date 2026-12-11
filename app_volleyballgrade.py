@@ -6152,7 +6152,7 @@ UPLOAD_PAGE_HTML = """<!DOCTYPE html>
     <p style="color: var(--text-muted, #94a3b8);">Manage your imported spreadsheet files separately alongside your captured active voice logs.</p>
 
     <h3 style="color: #1e40af;">Active Uploaded Positions Spreadsheet Data</h3>
-    <div class="upload-block table-wrap">
+    <div class="upload-block block-brick table-wrap">
         {% if uploaded_data_table %}
             {{ uploaded_data_table|safe }}
         {% else %}
@@ -6170,7 +6170,7 @@ UPLOAD_PAGE_HTML = """<!DOCTYPE html>
     </div>
 
     <h3 style="color: #6ee7b7;">Voice Stream Snapshot (Processed & Exploded) {% if was_overridden %}<span class="badge-alert">Testing Override Active</span>{% endif %}</h3>
-    <div class="data-block block-emerald table-wrap" {% if was_overridden %}style="border-left: 4px solid var(--danger-color);"{% endif %}>
+    <div class="data-block block-brick table-wrap" {% if was_overridden %}style="border-left: 4px solid var(--danger-color);"{% endif %}>
         {% if processed_data_table %}
             {{ processed_data_table|safe }}
         {% else %}
