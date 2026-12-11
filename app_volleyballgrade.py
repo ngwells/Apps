@@ -3976,37 +3976,53 @@ TRYOUT_MODE_HTML = """<!DOCTYPE html>
 <title>EvalBricks | TryOut Mode</title>
 <style>
   :root {
-    --primary-color: #2563eb;
-    --primary-hover: #1d4ed8;
-    --success-color: #16a34a;
-    --danger-color: #dc2626;
-    --info-color: #0284c7;
-    --purple-color: #7c3aed;
-
-    /* EvalBricks 4-Color Card Accents */
+    /* Core 4 EvalBricks Accent Colors & Shades */
     --eb-brick: #ea580c;
+    --eb-brick-hover: #c2410c;
+    --eb-brick-deep: #9a3412;
+    --eb-brick-soft: rgba(234, 88, 12, 0.16);
+    --eb-brick-tint: #fdba74;
     --eb-brick-bg: rgba(234, 88, 12, 0.16);
-    --eb-brick-border: rgba(251, 146, 60, 0.42);
+    --eb-brick-border: rgba(234, 88, 12, 0.42);
     --eb-brick-text: #fdba74;
 
     --eb-cobalt: #2563eb;
+    --eb-cobalt-hover: #1d4ed8;
+    --eb-cobalt-deep: #1e40af;
+    --eb-cobalt-soft: rgba(37, 99, 235, 0.18);
+    --eb-cobalt-tint: #93c5fd;
     --eb-cobalt-bg: rgba(37, 99, 235, 0.2);
-    --eb-cobalt-border: rgba(96, 165, 250, 0.42);
+    --eb-cobalt-border: rgba(37, 99, 235, 0.45);
     --eb-cobalt-text: #93c5fd;
 
     --eb-amber: #f59e0b;
+    --eb-amber-hover: #d97706;
+    --eb-amber-deep: #b45309;
+    --eb-amber-soft: rgba(245, 158, 11, 0.16);
+    --eb-amber-tint: #fcd34d;
     --eb-amber-bg: rgba(245, 158, 11, 0.16);
-    --eb-amber-border: rgba(251, 191, 36, 0.42);
+    --eb-amber-border: rgba(245, 158, 11, 0.42);
     --eb-amber-text: #fcd34d;
 
     --eb-emerald: #10b981;
+    --eb-emerald-hover: #059669;
+    --eb-emerald-deep: #047857;
+    --eb-emerald-soft: rgba(16, 185, 129, 0.16);
+    --eb-emerald-tint: #6ee7b7;
     --eb-emerald-bg: rgba(16, 185, 129, 0.16);
-    --eb-emerald-border: rgba(52, 211, 153, 0.42);
+    --eb-emerald-border: rgba(16, 185, 129, 0.42);
     --eb-emerald-text: #6ee7b7;
 
+    /* Aliases mapped to the 4 core accents */
+    --primary-color: var(--eb-cobalt);
+    --primary-hover: var(--eb-cobalt-hover);
+    --danger-color: var(--eb-brick);
+
+    /* Dark Slate Surfaces & Text Neutrals */
     --dark-bg: #0b1120;
     --card-bg: #111827;
     --surface-muted: #1e293b;
+    --surface-elevated: #1e293b;
     --border-subtle: rgba(148, 163, 184, 0.18);
     --text-main: #f8fafc;
     --text-muted: #94a3b8;
@@ -4132,23 +4148,23 @@ TRYOUT_MODE_HTML = """<!DOCTYPE html>
   }
 
   .top-nav a.nav-home {
-    background: #1d4ed8;
+    background: var(--eb-cobalt-hover);
     color: #ffffff;
   }
 
   .top-nav a.nav-home:hover {
-    background: #2563eb;
+    background: var(--eb-cobalt);
   }
 
   .top-nav a.nav-logout {
-    background: rgba(220, 38, 38, 0.18);
-    color: #fca5a5;
-    border-color: rgba(248, 113, 113, 0.35);
+    background: var(--eb-brick-soft);
+    color: var(--eb-brick-tint);
+    border-color: var(--eb-brick-border);
     margin-left: auto;
   }
 
   .top-nav a.nav-logout:hover {
-    background: var(--danger-color);
+    background: var(--eb-brick);
     color: #ffffff;
   }
 
